@@ -2,6 +2,7 @@
 system's installer, checks it, installs it quietly and restarts. Library and settings stay (they're in
 the data folder, not the program folder). Running from source files ("dev") never updates itself."""
 
+import base64
 import hashlib
 import json
 import os
@@ -83,13 +84,22 @@ def download(info, progress=None):
 def apply(path):
     """Starts the installer so it runs after the launcher closes, and the launcher starts again after it.
     The caller then closes the launcher."""
-    if IS_WIN:
-        # Inno Setup, silent: same install folder (same app id), closes the launcher if it's still open,
-        # and starts it again when done (the [Run] entry for silent installs in the .iss)
-        subprocess.Popen([path, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS"],
-                         creationflags=0x00000008 | 0x00000200, close_fds=True)  # DETACHED_PROCESS | NEW_PROCESS_GROUP
-        return
     log = os.path.join(tempfile.gettempdir(), "epshit-gaymes-update.log")
+    if IS_WIN:
+        # A hidden PowerShell waits until this launcher has really exited (its files are locked while it
+        # runs, and a silent installer quietly gives up on locked files), then runs Inno Setup silently:
+        # same install folder (same app id), and it starts the launcher again when done (the .iss [Run]).
+        q = lambda v: "'" + str(v).replace("'", "''") + "'"
+        ps = (f"$p = Get-Process -Id {os.getpid()} -ErrorAction SilentlyContinue; "
+              f"if ($p -and -not $p.WaitForExit(30000)) {{ Stop-Process -Id {os.getpid()} -Force; Start-Sleep 2 }}; "
+              f"Start-Process -FilePath {q(path)} -ArgumentList "
+              f"'/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS', {q(f'/LOG=\"{log}\"')}")
+        # (passed encoded, so spaces or quotes in the user's folder names can't break the command)
+        encoded = base64.b64encode(ps.encode("utf-16-le")).decode("ascii")
+        subprocess.Popen(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                          "-WindowStyle", "Hidden", "-EncodedCommand", encoded],
+                         creationflags=0x08000000 | 0x00000200, close_fds=True)  # NO_WINDOW | NEW_PROCESS_GROUP
+        return
     script = (f"while kill -0 {os.getpid()} 2>/dev/null; do sleep 0.5; done; "
               f"bash {shlex.quote(path)} > {shlex.quote(log)} 2>&1 < /dev/null; "
               f"exec {shlex.quote(LINUX_COMMAND)}")
