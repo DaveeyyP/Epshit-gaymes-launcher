@@ -5,6 +5,7 @@ import os
 import queue
 import re
 import shutil
+import sys
 import subprocess
 import threading
 import time
@@ -33,6 +34,7 @@ from .tracker import Tracker
 from . import installer
 from .discord import DiscordPresence, activity_for, browsing_activity, LOGO
 from .ui import Loop, bridge, messagebox, filedialog, simpledialog
+from .spotify import Spotify, install_bridge, remove_bridge
 
 
 class App:
@@ -76,6 +78,16 @@ class App:
         self.updating = None             # text while an update downloads
         self.declined_updates = set()
         bridge.api("check_update_now", lambda: self.check_update(by_hand=True))
+        # the music player (spotify.py): its news goes to the page as "spotify" events
+        self.spotify = Spotify(lambda st: bridge.emit("spotify", state=st))
+        bridge.api("spotify_state", self.spotify.snapshot, direct=True)
+        bridge.api("spotify_cmd", self.spotify.command, direct=True)
+        bridge.api("spotify_playlists", lambda: self.spotify.request("playlists", timeout=20), direct=True)
+        bridge.api("spotify_search", lambda q: self.spotify.request("search", q, timeout=15), direct=True)
+        bridge.api("spotify_open", lambda: open_uri("spotify:"))
+        bridge.api("spotify_link", lambda which: open_uri({
+            "download": "https://www.spotify.com/download/", "spicetify": "https://spicetify.app/"}[which]))
+        bridge.api("spotify_setup", self.spotify_setup)
 
     def run(self):
         """Starts everything and opens the window (returns when it's closed)."""
@@ -86,7 +98,7 @@ class App:
                 ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("EpshitGaymes.Launcher")
             except Exception:
                 pass
-        for t in (self.tracker, self.covers, self.steam_progress, self.discord):
+        for t in (self.tracker, self.covers, self.steam_progress, self.discord, self.spotify):
             t.start()
         self.loop.start()
         self.loop.call(self.start)
@@ -94,6 +106,9 @@ class App:
         # let the intro play its music without waiting for a click (and keep pywebview's own option)
         os.environ.setdefault("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
                               "--disable-features=ElasticOverscroll --autoplay-policy=no-user-gesture-required")
+        # Linux (Qt's Chromium): the page needs far less graphics memory than Chromium reserves for a browser
+        os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS",
+                              "--force-gpu-mem-available-mb=256 --force-gpu-mem-discardable-limit-mb=64")
         import webview
         window = webview.create_window(APP_NAME, url, width=1360, height=840, min_size=(900, 560),
                                        background_color="#07070c")
@@ -105,6 +120,7 @@ class App:
             window.events.loaded += lambda: (no_autofill(window), watch_webview(window))
             webview.start(private_mode=False)  # private_mode off: the page remembers e.g. sound on/off
         else:  # Linux: GTK (WebKit) or Qt (QtWebEngine), whichever is installed; the logo as the window icon
+            window.events.shown += lambda: light_webkit(window)
             webview.start(private_mode=False, icon=os.path.join(os.path.dirname(os.path.abspath(__file__)), "web", "logo.png"))
         bridge.close()
         self.loop.stop()
@@ -444,6 +460,8 @@ class App:
     def cover_bytes(self, gid):
         """The cover the page asks for (runs on the web server's thread). Starts downloading it
         if it's missing; until then it's a placeholder with the game's name."""
+        if gid.startswith("spotify-local"):  # the song's cover from Windows' media controls
+            return self.spotify.cover_bytes()
         g = self.store.get(gid)
         if not g:
             return None
@@ -1122,6 +1140,31 @@ class App:
                     pass
         self.refresh()
 
+    # ---------- the music player's setup buttons
+    def spotify_setup(self, action):
+        """'connect' / 'disconnect' Spicetify, or 'media' (installs Windows media support, dev copy)."""
+        questions = {
+            "connect": "Connect Spotify through Spicetify?\n\nThe launcher adds its small extension to Spicetify "
+                       "and re-applies Spicetify. Spotify restarts once. You can remove it here any time.",
+            "disconnect": "Remove the launcher's Spicetify extension? Spotify restarts once.",
+            "media": "Install Windows media support for Python (about 5 MB from PyPI)?",
+        }
+        if action not in questions or not messagebox.askyesno(APP_NAME, questions[action]):
+            return
+        work = {"connect": install_bridge, "disconnect": remove_bridge,
+                "media": self.spotify.install_media_support}[action]
+
+        def run():
+            bridge.emit("toast", text="Working on it… this can take a minute.")
+            try:
+                ok, text = work()
+            except Exception as e:
+                ok, text = False, str(e)
+            self.spotify.check_setup()
+            self.spotify.wake.set()
+            (messagebox.showinfo if ok else messagebox.showerror)(APP_NAME, text)
+        threading.Thread(target=run, daemon=True).start()
+
     # ---------- actions
     def play(self, gid):
         g = self.store.get(gid)
@@ -1620,6 +1663,7 @@ class App:
             self.remember_paused(app, j)
         self.tracker.stop()
         self.discord.stop()
+        self.spotify.stop()
         self.store.save()
         bridge.close()
         return True
@@ -1702,6 +1746,28 @@ def no_autofill(window):
         view.Invoke(Action(apply))  # it can only be changed from the window's own thread
     except Exception:
         pass
+
+
+def light_webkit(window):
+    """Linux with GTK's WebKit: its default "web browser" cache mode keeps every picture it ever showed
+    in memory (for back/forward browsing). The launcher is one page, so the "document viewer" mode fits:
+    measured ~1 GB -> much less on a 550-game library. (Does nothing with Qt.)"""
+    WebKit2 = sys.modules.get("gi.repository.WebKit2")
+    if not WebKit2:
+        return
+    from gi.repository import GLib, Gtk
+
+    def apply():
+        todo = [window.native]
+        while todo:
+            w = todo.pop()
+            if isinstance(w, WebKit2.WebView):
+                w.get_context().set_cache_model(WebKit2.CacheModel.DOCUMENT_VIEWER)
+                break
+            if isinstance(w, Gtk.Container):
+                todo.extend(w.get_children())
+        return False
+    GLib.idle_add(apply)
 
 
 def dark_title_bar(window):

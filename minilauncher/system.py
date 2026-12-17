@@ -5,10 +5,8 @@ import glob
 import os
 import shutil
 import subprocess
-import sys
 
 IS_WIN = os.name == "nt"
-IS_LINUX = sys.platform.startswith("linux")
 HOME = os.path.expanduser("~")
 BIN_NAME = "Recycle Bin" if IS_WIN else "Trash"  # where deleted things go
 
@@ -34,8 +32,6 @@ def open_uri(target):
     """Opens a link (steam://..., https://...) or a file/folder with its usual app, like a double-click."""
     if IS_WIN:
         os.startfile(target)
-    elif sys.platform == "darwin":
-        _detached(["open", target])
     else:
         opener = shutil.which("xdg-open") or shutil.which("gio")
         if not opener:

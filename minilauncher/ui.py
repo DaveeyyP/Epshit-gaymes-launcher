@@ -164,8 +164,10 @@ class Bridge:
             threading.Thread(target=self.server.shutdown, daemon=True).start()
 
     # ---------- page -> Python
-    def api(self, name, func, wait=False):
-        self.handlers[name] = (func, wait)
+    def api(self, name, func, wait=False, direct=False):
+        """wait: the page gets the result (runs on the launcher's loop). direct: runs right away on the
+        web server's own thread (for slow answers that mustn't hold up the loop, like Spotify search)."""
+        self.handlers[name] = (func, "direct" if direct else wait)
 
     def handle(self, name, args):
         if name == "answer":
@@ -175,6 +177,8 @@ class Bridge:
                 entry[0].set()
             return None
         func, wait = self.handlers[name]
+        if wait == "direct":
+            return func(*args)
         if wait:
             return self.loop.call(func, *args)
         self.loop.call_soon(func, *args)

@@ -28,10 +28,6 @@ def safe_folder_name(name):
     return "".join(c if c in keep or ord(c) > 127 else " " for c in name).strip(" .") or "Game"
 
 
-def default_folder(name):
-    return game_folder(GAMES_ROOT, name)
-
-
 def game_folder(base, name):
     """base + the game name (a new folder for the game, so its files don't land loose in base)."""
     sub = safe_folder_name(name)
@@ -484,7 +480,7 @@ def safe_game_folder(folder, launch):
     if not folder or not os.path.isdir(folder):
         return False
     f = os.path.normcase(os.path.normpath(os.path.abspath(folder)))
-    drive, rest = os.path.splitdrive(f)
+    rest = os.path.splitdrive(f)[1]
     if rest.strip("\\/") == "":  # a whole drive like D:\
         return False
     exe = os.path.normcase(os.path.normpath(os.path.abspath(launch or "")))

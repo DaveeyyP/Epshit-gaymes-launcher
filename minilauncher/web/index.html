@@ -27,7 +27,7 @@
     <div class="intro-core"></div>
     <div class="intro-ring"></div><div class="intro-ring r2"></div>
     <div class="intro-logo-wrap" id="introTilt"><div class="intro-logo" id="introLogo"></div></div>
-    <div class="intro-word" data-text="EPSHIT GAYMES LAUNCHER"><span class="" style="--i:0">E</span><span class="" style="--i:1">P</span><span class="" style="--i:2">S</span><span class="" style="--i:3">H</span><span class="" style="--i:4">I</span><span class="" style="--i:5">T</span><i class="gap"></i><span class="" style="--i:6">G</span><span class="" style="--i:7">A</span><span class="" style="--i:8">Y</span><span class="" style="--i:9">M</span><span class="" style="--i:10">E</span><span class="" style="--i:11">S</span><i class="gap"></i><span class="hl" style="--i:12">L</span><span class="hl" style="--i:13">A</span><span class="hl" style="--i:14">U</span><span class="hl" style="--i:15">N</span><span class="hl" style="--i:16">C</span><span class="hl" style="--i:17">H</span><span class="hl" style="--i:18">E</span><span class="hl" style="--i:19">R</span><i class="intro-shine"></i></div>
+    <div class="intro-word" data-text="EPSHIT GAYMES LAUNCHER"><span style="--i:0">E</span><span style="--i:1">P</span><span style="--i:2">S</span><span style="--i:3">H</span><span style="--i:4">I</span><span style="--i:5">T</span><i class="gap"></i><span style="--i:6">G</span><span style="--i:7">A</span><span style="--i:8">Y</span><span style="--i:9">M</span><span style="--i:10">E</span><span style="--i:11">S</span><i class="gap"></i><span class="hl" style="--i:12">L</span><span class="hl" style="--i:13">A</span><span class="hl" style="--i:14">U</span><span class="hl" style="--i:15">N</span><span class="hl" style="--i:16">C</span><span class="hl" style="--i:17">H</span><span class="hl" style="--i:18">E</span><span class="hl" style="--i:19">R</span><i class="intro-shine"></i></div>
     <div class="intro-line"></div>
   </div>
   <div class="intro-flash"></div>
@@ -59,8 +59,20 @@
     <button class="nav" id="addBtn"><span class="ico">＋</span>Add games…</button>
     <button class="nav" id="lookBtn"><span class="ico">🎨</span>Appearance</button>
     <button class="nav" id="dlBtn"><span class="ico">⬇</span>Downloads<b class="badge" id="dlBadge" hidden></b></button>
+    <button class="nav" id="musicBtn"><span class="ico">♫</span>Music<b class="eq" id="musicEq" hidden><i></i><i></i><i></i></b></button>
     <button class="nav special" id="randomBtn"><span class="ico dice">🎲</span>Random game</button>
   </nav>
+
+  <section class="stat mini" id="mini" hidden>
+    <div class="label">NOW PLAYING</div>
+    <button class="mini-row" id="miniOpen" title="Open the music player"><img id="miniCover" alt=""><span class="mini-txt"><b id="miniTitle"></b><span id="miniArtist"></span></span></button>
+    <div class="mini-bar"><i id="miniFill"></i></div>
+    <div class="mini-ctl">
+      <button class="mu-b sm" data-sp="previous" title="Previous"></button>
+      <button class="mu-b sm play" data-sp="toggle" title="Play / Pause"></button>
+      <button class="mu-b sm" data-sp="next" title="Next"></button>
+    </div>
+  </section>
 
   <section class="stat">
     <div class="label">TOTAL PLAYTIME</div>
@@ -227,6 +239,42 @@
     <div class="look-label">Performance</div>
     <label class="remember"><input type="checkbox" id="fpsMode"> FPS-friendly mode: pause the launcher's animations and effects while a game is running</label>
     <div class="look-foot"><span id="versionText"></span><button class="btn small" id="updateBtn">Check for updates</button></div>
+  </div>
+</div>
+
+<div class="modal-back" id="music" hidden>
+  <div class="modal music">
+    <div class="mu-head">
+      <div class="mu-title">Music</div>
+      <span class="mu-badge" id="muBadge"></span>
+      <span class="mu-acct" id="muAcct"></span>
+      <button class="btn small" id="muClose">Done</button>
+    </div>
+    <div class="mu-body">
+      <section class="mu-now">
+        <div class="mu-cover"><img id="muCover" alt="" hidden><div class="mu-noart" id="muNoArt">♫</div></div>
+        <div class="mu-track" id="muTitle"></div>
+        <div class="mu-artist" id="muArtist"></div>
+        <div class="mu-prog"><span id="muPos">0:00</span><div class="mu-bar" id="muBar"><i id="muFill"></i></div><span id="muDur">0:00</span></div>
+        <div class="mu-ctl">
+          <button class="mu-b" id="muShuffle" title="Shuffle"></button>
+          <button class="mu-b" data-sp="previous" title="Previous"></button>
+          <button class="mu-b big play" data-sp="toggle" title="Play / Pause"></button>
+          <button class="mu-b" data-sp="next" title="Next"></button>
+          <button class="mu-b" id="muRepeat" title="Repeat"></button>
+        </div>
+        <div class="mu-vol" id="muVolRow"><span id="muVolIco"></span><input type="range" id="muVol" min="0" max="100" step="1"></div>
+        <div class="mu-msg" id="muMsg"></div>
+      </section>
+      <section class="mu-lib">
+        <div class="mu-tabs" id="muTabs">
+          <button class="mu-tab on" data-tab="playlists">Playlists</button>
+          <button class="mu-tab" data-tab="search">Search</button>
+        </div>
+        <input class="modal-input mu-search" id="muSearch" placeholder="Songs, artists or playlists" spellcheck="false" hidden>
+        <div class="mu-list" id="muList"></div>
+      </section>
+    </div>
   </div>
 </div>
 

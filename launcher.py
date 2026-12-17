@@ -1,40 +1,32 @@
 """
-Epshit Gaymes Launcher - a tiny game launcher with cover art and playtime tracking.
-
-- Auto-detects installed Epic Games, Steam, Riot Games and Rockstar games
-- Add any other game by picking its .exe
-- Cover art grid: covers are downloaded automatically,
-  or right-click a game -> "Set cover image..." to use your own picture
-- Tracks playtime by watching which programs run from each game's folder
-- Shows games you own but haven't installed; filters by installed / store
-- Shows live download progress for Epic (via Legendary) and Steam games;
-  Epic downloads can be paused, resumed and cancelled
-
-Windows only.  Needs:  pip install psutil pillow pywebview
-Optional:  pip install legendary-gl   (lets the launcher update Epic games itself, with live %)
-Run:  python launcher.py
-Data is saved to %APPDATA%\\MiniLauncher\\
+Epshit Gaymes Launcher - a game launcher with cover art, playtime tracking and a music player.
+Windows and Linux.  Run:  python launcher.py   (needs: pip install psutil pillow pywebview;
+optional: pip install legendary-gl for Epic installs/updates/sign-in)
+Data: %APPDATA%\\MiniLauncher (Windows), ~/.local/share/MiniLauncher (Linux)
 
 Where things are (folder "minilauncher"):
-  config.py          paths, sizes and colors
-  utils.py           small helpers (time/size formatting, web requests)
-  store.py           your saved library (games.json)
-  epic.py            finding Epic games + Epic cover art
-  legendary_epic.py  Epic sign-in and updates through Legendary
-  steam.py           finding Steam games, Steam update progress, store lookups
-  riot.py            finding Riot games (League, VALORANT, ...) and starting them
-  rockstar.py        finding your Rockstar games and starting them
-  covers.py          downloading cover images, placeholders
-  tracker.py         playtime tracking
   app.py             everything the launcher does when you click something
-  ui.py              connects app.py to the window (a local web page)
-  web/               the window itself: index.html, style.css, app.js
-                     (cards, filters, menus, dialogs, the Random game show)
+  ui.py              connects app.py to the window (a local web page) and its dialogs
+  web/               the window itself: index.html, style.css, app.js, scenes.js (backgrounds)
+  config.py          paths and sizes             system.py     Windows/Linux differences (Wine, Trash...)
+  store.py           your library (games.json)   tracker.py    playtime (which games are running)
+  epic.py            Epic games and art          legendary_epic.py  Epic sign-in/updates (Legendary, Heroic)
+  epic_free.py       Epic's free games           steam.py      Steam games, downloads, playtime
+  riot.py, rockstar.py   Riot and Rockstar games covers.py     cover art and placeholders
+  installer.py       setup files, ROMs, deleting games         discord.py    Discord activity
+  spotify.py         the music player (with spicetify_bridge.py)
+  updater.py         updates from GitHub releases              crashlog.py   errors.log
 """
 import importlib.util
 import multiprocessing
 import os
 import sys
+
+# Linux: glibc keeps a memory pool per thread, and the window's engine plus the launcher run many
+# threads. Two pools are plenty and save ~50 MB. (It must be set before Python starts: so restart once.)
+if sys.platform.startswith("linux") and os.environ.get("MALLOC_ARENA_MAX") is None:
+    os.environ["MALLOC_ARENA_MAX"] = "2"
+    os.execv(sys.executable, [sys.executable] + sys.argv)
 
 # (the .exe: Legendary's download workers start by running the exe again; this runs them and exits.
 #  It must come first, or each worker would open another launcher window. Does nothing otherwise.)

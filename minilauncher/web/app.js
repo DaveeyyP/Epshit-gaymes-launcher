@@ -51,6 +51,7 @@ async function pump() {  // waits for news from Python: the library's state, dia
       for (const e of d.events) {
         if (e.kind === "dialog") queueDialog(e);
         else if (e.kind === "toast") toast(e.text, 3500);
+        else if (e.kind === "spotify") Player.set(e.state);
       }
       if (d.closing) return;
     } catch (err) {
@@ -150,7 +151,7 @@ function render(animate) {
     firstRender = false;
   }
   const alive = new Set(games.map((g) => g.id));
-  for (const id of cards.keys()) if (!alive.has(id)) cards.delete(id);
+  for (const [id, c] of cards) if (!alive.has(id)) { Covers.watch.unobserve(c.el); cards.delete(id); }
   const empty = !shown.length;
   $("empty").hidden = !empty;
   $("empty").textContent = q ? "No games match your search." : (filters.install || filters.store)
@@ -251,7 +252,7 @@ const Scene = {
   beach() {
     const wave = (h, b, t, fill, d) => `<div class="wave" style="--h:${h};--b:${b};--t:${t}"><svg viewBox="0 0 1600 100" preserveAspectRatio="none"><path fill="${fill}" d="${d}"/></svg></div>`;
     const path = (y, a) => `M0 100 L0 ${y} Q100 ${y - a} 200 ${y} T400 ${y} T600 ${y} T800 ${y} T1000 ${y} T1200 ${y} T1400 ${y} T1600 ${y} L1600 100Z`;
-    return `<div class="sky"></div><div class="sc-moon"></div><div class="shine"></div>
+    return `<div class="sky"></div><div class="sc-moon"></div><div class="glint"></div>
       ${wave("44%", "6%", "26s", "rgba(var(--c), .16)", path(40, 14))}
       ${wave("34%", "5%", "18s", "color-mix(in srgb, rgb(var(--c)) 18%, #04101c)", path(45, 18))}
       ${wave("22%", "4%", "12s", "color-mix(in srgb, rgb(var(--a)) 14%, #030a14)", path(50, 22))}
@@ -279,13 +280,14 @@ const Scene = {
 Scene.init();
 
 // ---------------------------------------------------------------- resting when you're not using the launcher
-// When the launcher isn't the window in front (you're in a game or another app), the background scene
-// stops drawing and looping animations pause: almost no CPU/GPU. Everything continues on return.
+// When the launcher isn't the window in front (you're in a game or another app), or nobody touched it
+// for 2 minutes, the background scene stops drawing and looping animations pause: almost no CPU/GPU.
+// Everything continues on return / the next mouse move.
 const Idle = {
   on: false,
-  lastInput: 0,
+  lastInput: performance.now(),
   update() {
-    const on = document.hidden || !document.hasFocus();
+    const on = document.hidden || !document.hasFocus() || performance.now() - this.lastInput > 120000;
     if (on === this.on) return;
     this.on = on;
     syncLoops();
@@ -298,7 +300,10 @@ function syncLoops() {  // looping animations: paused while idle or while a game
     if (rest) a.pause(); else if (a.playState === "paused") a.play();
   }
 }
-for (const ev of ["pointermove", "pointerdown", "keydown", "wheel"]) addEventListener(ev, () => { Idle.lastInput = performance.now(); }, { passive: true, capture: true });
+for (const ev of ["pointermove", "pointerdown", "keydown", "wheel"]) addEventListener(ev, () => {
+  Idle.lastInput = performance.now();
+  if (Idle.on) Idle.update();
+}, { passive: true, capture: true });
 addEventListener("blur", () => Idle.update());
 addEventListener("focus", () => Idle.update());
 document.addEventListener("visibilitychange", () => Idle.update());
@@ -345,6 +350,287 @@ const Look = {
   mark() {
     for (const b of document.querySelectorAll(".theme")) b.classList.toggle("on", b.dataset.theme === Theme.name);
     for (const b of document.querySelectorAll(".scene")) b.classList.toggle("on", b.dataset.scene === Scene.name);
+  },
+};
+
+// ---------------------------------------------------------------- music player (Spotify; see spotify.py)
+const MU = {
+  prev: '<svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg>',
+  next: '<svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg>',
+  shuffle: '<svg viewBox="0 0 24 24"><path d="M17 4l4 3.5-4 3.5V9h-2.2l-3 3.6-1.3-1.6L13.9 7H17zM3 7h4.1l9.7 10H17v-2l4 3.5-4 3.5v-2h-1.1L6.2 9H3zm0 10h3.2l2.6-3 1.3 1.6L7.1 19H3z"/></svg>',
+  repeat: '<svg viewBox="0 0 24 24"><path d="M7 7h10V4l4 4-4 4V9H7a3 3 0 0 0-3 3H2a5 5 0 0 1 5-5zm10 10H7v3l-4-4 4-4v3h10a3 3 0 0 0 3-3h2a5 5 0 0 1-5 5z"/></svg>',
+  vol: '<svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4zM16 8.5a5 5 0 0 1 0 7l-1.4-1.4a3 3 0 0 0 0-4.2zM18.5 6a8.5 8.5 0 0 1 0 12l-1.4-1.4a6.5 6.5 0 0 0 0-9.2z"/></svg>',
+};
+const fmtMs = (ms) => {
+  const t = Math.max(0, Math.floor((ms || 0) / 1000));
+  return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
+};
+const el = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+};
+
+const Player = {
+  s: null, tab: "playlists", lists: null, listsError: null, results: null, query: "", loading: false, wasLinked: false,
+  init() {
+    for (const b of document.querySelectorAll("[data-sp]")) {
+      const k = b.dataset.sp;
+      if (k !== "toggle") b.innerHTML = MU[k === "previous" ? "prev" : "next"];
+      b.onclick = () => this.cmd(k);
+    }
+    $("muShuffle").innerHTML = MU.shuffle;
+    $("muRepeat").innerHTML = MU.repeat;
+    $("muVolIco").innerHTML = MU.vol;
+    // a cover that can't load: the note symbol / the logo instead of a broken picture
+    $("muCover").onerror = () => { $("muCover").hidden = true; $("muNoArt").hidden = false; };
+    $("miniCover").onerror = () => { if (!$("miniCover").src.endsWith("logo.png")) $("miniCover").src = "logo.png"; };
+    $("musicBtn").onclick = () => this.open();
+    $("miniOpen").onclick = () => this.open();
+    $("muClose").onclick = () => this.close();
+    $("music").onclick = (e) => { if (e.target === $("music")) this.close(); };
+    $("muShuffle").onclick = () => this.s && this.s.shuffle !== null && this.cmd("shuffle", !this.s.shuffle);
+    $("muRepeat").onclick = () => this.s && this.s.repeat !== null && this.cmd("repeat", ((this.s.repeat || 0) + 1) % 3);
+    $("muVol").oninput = () => {
+      clearTimeout(this.volTimer);
+      this.volTimer = setTimeout(() => this.cmd("volume", $("muVol").value / 100), 150);
+    };
+    $("muBar").onclick = (e) => {
+      const d = this.s && this.s.track && this.s.track.duration;
+      if (!d) return;
+      const r = $("muBar").getBoundingClientRect();
+      const ms = Math.round(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * d);
+      Object.assign(this.s, { position: ms, at: Date.now() });
+      this.tick();
+      this.cmd("seek", ms);
+    };
+    for (const b of document.querySelectorAll(".mu-tab")) b.onclick = () => this.showTab(b.dataset.tab);
+    $("muSearch").oninput = () => {
+      clearTimeout(this.searchTimer);
+      this.searchTimer = setTimeout(() => this.search($("muSearch").value.trim()), 350);
+    };
+    api("spotify_state").then((s) => s && this.set(s)).catch(() => {});
+    setInterval(() => this.tick(), 500);
+  },
+  isOpen() { return !$("music").hidden; },
+  open() {
+    $("music").hidden = false;
+    this.render();
+    if (this.s && this.s.linked && !this.lists && !this.loading) this.loadPlaylists();
+  },
+  close() { $("music").hidden = true; },
+  set(s) {
+    if (!s.linked) { this.lists = null; this.results = null; }
+    const linkedNow = !!s.linked && !this.wasLinked;
+    this.wasLinked = !!s.linked;
+    this.s = s;
+    this.render();
+    if (linkedNow && this.isOpen()) this.loadPlaylists();
+  },
+  pos() {
+    const s = this.s;
+    if (!s) return 0;
+    const p = s.position + (s.playing ? Date.now() - s.at : 0);
+    const d = s.track && s.track.duration;
+    return d ? Math.min(p, d) : p;
+  },
+  tick() {
+    if (document.hidden || !this.s || !this.s.track) return;
+    const p = this.pos(), d = this.s.track.duration || 0;
+    const w = d ? `${(p / d) * 100}%` : "0%";
+    $("miniFill").style.width = w;
+    if (this.isOpen()) {
+      $("muFill").style.width = w;
+      $("muPos").textContent = fmtMs(p);
+      $("muDur").textContent = fmtMs(d);
+    }
+  },
+  cover(t) {
+    if (!t || !t.cover) return "";
+    return t.cover.startsWith("local:") ? `/cover/spotify-local-${t.cover.slice(6)}?t=${T}` : t.cover;
+  },
+  async cmd(c, arg) {
+    if (c === "toggle" && this.s) {  // show it right away; Spotify confirms a moment later
+      Object.assign(this.s, { position: this.pos(), at: Date.now(), playing: !this.s.playing });
+      this.render();
+    }
+    try { await api("spotify_cmd", c, arg === undefined ? null : arg); }
+    catch (e) { toast(`Player: ${e.message}`, 3500); }
+  },
+  render() {
+    const s = this.s || {};
+    const t = s.track;
+    const linked = !!s.linked;
+    const playIco = s.playing ? ICONS.pause : ICONS.play;
+    for (const b of document.querySelectorAll(".mu-b.play")) b.innerHTML = playIco;
+    $("musicEq").hidden = !(s.playing && t);
+    // the sidebar
+    $("mini").hidden = !(s.running && t);
+    if (t) {
+      const src = this.cover(t);
+      if ($("miniCover").getAttribute("src") !== src) $("miniCover").src = src || "logo.png";
+      $("miniTitle").textContent = t.isAd ? "Advertisement" : t.title;
+      $("miniArtist").textContent = t.isAd ? "Spotify" : t.artist;
+    }
+    if (!this.isOpen()) return this.tick();
+    // the player
+    $("muBadge").textContent = linked ? "SPICETIFY" : s.source === "system" ? "BASIC MODE" : "";
+    $("muBadge").className = "mu-badge" + (linked ? " full" : "");
+    const acc = s.account;
+    $("muAcct").textContent = acc && acc.name ? `${acc.name}${acc.product ? " · " + (acc.product === "premium" ? "Premium" : acc.product === "free" ? "Free" : acc.product) : ""}` : "";
+    const src = this.cover(t);
+    if ($("muCover").getAttribute("src") !== src) {
+      $("muCover").hidden = !src;
+      $("muNoArt").hidden = !!src;
+      if (src) $("muCover").src = src; else $("muCover").removeAttribute("src");
+    }
+    $("muTitle").textContent = t ? (t.isAd ? "Advertisement" : t.title) : (s.running ? "Nothing playing" : "Spotify isn't open");
+    $("muArtist").textContent = t ? (t.isAd ? "Spotify Free plays ads; they can't be skipped" : [t.artist, t.album].filter(Boolean).join(" — ")) : "";
+    for (const b of document.querySelectorAll("#music .mu-ctl .mu-b")) b.disabled = !t;
+    $("muShuffle").hidden = $("muRepeat").hidden = !linked;
+    $("muShuffle").classList.toggle("on", !!s.shuffle);
+    $("muRepeat").classList.toggle("on", !!s.repeat);
+    $("muRepeat").classList.toggle("one", s.repeat === 2);
+    $("muVolRow").hidden = !linked || s.volume === null || s.volume === undefined;
+    if (linked && typeof s.volume === "number" && document.activeElement !== $("muVol")) $("muVol").value = Math.round(s.volume * 100);
+    this.renderMessage(s);
+    this.renderLibrary();
+    this.tick();
+  },
+  button(text, onclick, primary) {
+    const b = el("button", "btn small" + (primary ? " primary" : ""), text);
+    b.onclick = onclick;
+    return b;
+  },
+  renderMessage(s) {
+    const st = s.setup || {};
+    const box = $("muMsg");
+    const parts = [];
+    if (!s.running) {
+      parts.push(el("div", "", "Start Spotify and sign in; the player follows it automatically."), this.button("Open Spotify", () => api("spotify_open"), true));
+    } else if (!s.linked && !st.mediaOk) {
+      if (st.os === "linux") parts.push(el("div", "", "To see what's playing, install playerctl (for example: sudo apt install playerctl)."));
+      else if (st.canInstallMedia) parts.push(el("div", "", "Windows media support isn't installed for this Python yet."), this.button("Install it", () => api("spotify_setup", "media"), true));
+      else parts.push(el("div", "", "Windows' media controls aren't available: " + (st.mediaError || "")));
+    } else if (!s.track) {
+      parts.push(el("div", "", "Spotify is open. Play something there, or sign in if you haven't yet."));
+    } else if (s.source === "system") {
+      parts.push(el("div", "dim", `Basic mode uses ${st.os === "linux" ? "the system's" : "Windows'"} media controls: works with Free and Premium.`));
+    }
+    box.replaceChildren(...parts);
+  },
+  showTab(tab) {
+    this.tab = tab;
+    for (const b of document.querySelectorAll(".mu-tab")) b.classList.toggle("on", b.dataset.tab === tab);
+    this.renderLibrary();
+    if (tab === "search") $("muSearch").focus();
+    else if (!this.lists && this.s && this.s.linked) this.loadPlaylists();
+  },
+  async loadPlaylists() {
+    this.loading = true; this.listsError = null;
+    this.renderLibrary();
+    try { this.lists = (await api("spotify_playlists")) || []; }
+    catch (e) { this.listsError = e.message; }
+    this.loading = false;
+    this.renderLibrary();
+  },
+  async search(q) {
+    this.query = q;
+    if (!q) { this.results = null; return this.renderLibrary(); }
+    this.loading = true;
+    this.renderLibrary();
+    try {
+      const r = await api("spotify_search", q);
+      if (this.query === q) this.results = r;
+    } catch (e) {
+      if (this.query === q) this.results = { error: e.message };
+    }
+    this.loading = false;
+    this.renderLibrary();
+  },
+  item(x, sub, round) {
+    const row = el("button", "mu-item" + (this.s && this.s.context === x.uri ? " on" : ""));
+    const img = el("span", "mu-art" + (round ? " round" : ""));
+    if (x.image) img.style.backgroundImage = `url("${x.image.replace(/"/g, "")}")`;
+    else img.textContent = "♫";
+    const txt = el("span", "mu-txt");
+    txt.append(el("b", "", x.name || ""), el("span", "", sub || ""));
+    row.append(img, txt);
+    if (x.duration) row.append(el("span", "mu-time", fmtMs(x.duration)));
+    row.onclick = async () => {
+      row.classList.add("busy");
+      try { await api("spotify_cmd", "play", x.uri); toast(`Playing ${x.name}`, 1800); }
+      catch (e) { toast(`Spotify couldn't play that: ${e.message}`, 4000); }
+      row.classList.remove("busy");
+    };
+    return row;
+  },
+  setupCard(s) {
+    const st = s.setup || {};
+    const card = el("div", "mu-setup");
+    card.append(el("div", "mu-setup-title", "Playlists and search"));
+    const say = (t) => card.append(el("p", "", t));
+    const btns = el("div", "mu-setup-btns");
+    if (st.spotify === "store") {
+      say("These come from Spicetify, which runs inside the Spotify app. Your Spotify is the Microsoft Store version, and Spicetify can't work with that one.");
+      const ol = el("ol");
+      for (const step of ["Uninstall Spotify (Windows Settings → Apps).", "Install Spotify from spotify.com and sign in.", "Come back here and click Connect."]) ol.append(el("li", "", step));
+      card.append(ol);
+      btns.append(this.button("Get Spotify from spotify.com", () => api("spotify_link", "download"), true));
+    } else if (!st.installed) {
+      say("These come from Spicetify, a free tool that runs inside the Spotify app. Install it (one command from spicetify.app), then click Connect here.");
+      btns.append(this.button("Open spicetify.app", () => api("spotify_link", "spicetify"), true));
+    } else if (!st.bridge) {
+      say("Spicetify is installed. Connect adds the launcher's small extension to it, so the launcher can show your playlists, search, and control shuffle, repeat and volume.");
+      btns.append(this.button("Connect", () => api("spotify_setup", "connect"), true));
+    } else {
+      say(s.running ? "Waiting for Spotify to connect… If Spotify updated itself, Spicetify has to be applied again: click Reconnect."
+                    : "Connected through Spicetify. Open Spotify and your playlists show up here.");
+      if (!s.running) btns.append(this.button("Open Spotify", () => api("spotify_open"), true));
+      btns.append(this.button("Reconnect", () => api("spotify_setup", "connect"), s.running), this.button("Remove", () => api("spotify_setup", "disconnect")));
+    }
+    if (st.linkError) say("The launcher couldn't open its local port (is another copy running?): " + st.linkError);
+    card.append(btns);
+    card.append(el("p", "dim", "Play/pause, next, previous and seeking work without this."));
+    return card;
+  },
+  renderLibrary() {
+    if (!this.isOpen()) return;
+    const s = this.s || {};
+    const list = $("muList");
+    $("muTabs").hidden = !s.linked;
+    $("muSearch").hidden = !s.linked || this.tab !== "search";
+    if (!s.linked) return list.replaceChildren(this.setupCard(s));
+    const out = [];
+    if (this.tab === "playlists") {
+      if (this.loading && !this.lists) out.push(el("div", "mu-empty", "Loading your playlists…"));
+      else if (this.listsError) out.push(el("div", "mu-empty", `Couldn't load playlists: ${this.listsError}`), this.button("Try again", () => this.loadPlaylists()));
+      else if (this.lists && !this.lists.length) out.push(el("div", "mu-empty", "No playlists in your library yet."));
+      else for (const p of this.lists || []) out.push(this.item(p, p.owner ? `by ${p.owner}` : "Playlist"));
+    } else {
+      const r = this.results;
+      if (this.loading) out.push(el("div", "mu-empty", "Searching…"));
+      else if (!r) out.push(el("div", "mu-empty", "Type to search Spotify."));
+      else if (r.error) out.push(el("div", "mu-empty", `Search didn't work: ${r.error}`));
+      else {
+        const group = (title, items, sub, round) => {
+          if (!items || !items.length) return;
+          out.push(el("div", "mu-group", title));
+          for (const x of items.slice(0, 8)) out.push(this.item(x, sub(x), round));
+        };
+        group("Songs", r.tracks, (x) => x.artist);
+        group("Artists", r.artists, () => "Artist", true);
+        group("Playlists", r.playlists, (x) => (x.owner ? `by ${x.owner}` : "Playlist"));
+        if (!out.length) out.push(el("div", "mu-empty", "Nothing found."));
+      }
+    }
+    if (s.linked) {
+      const foot = el("div", "mu-foot");
+      foot.append(el("span", "", "Connected through Spicetify"), this.button("Disconnect", () => api("spotify_setup", "disconnect")));
+      out.push(foot);
+    }
+    list.replaceChildren(...out);
   },
 };
 
@@ -539,6 +825,27 @@ function renderHero(games, q) {
 // ---------------------------------------------------------------- cards
 const cards = new Map();
 
+// Only covers near the screen keep their picture; far-away ones let it go (it comes back from the cache
+// before you scroll to it). Without this, some engines (Linux's WebKit) keep every cover ever shown in
+// memory as a full picture: ~0.8 MB each, so ~450 MB for a big library.
+const Covers = {
+  near: new WeakSet(),
+  // measured against the library's own scroll area (#main): ~2 screens above and below it load ahead
+  watch: new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      const c = cards.get(e.target.dataset.id);
+      if (!c) continue;
+      if (e.isIntersecting) Covers.near.add(c); else Covers.near.delete(c);
+      Covers.show(c);
+    }
+  }, { root: document.getElementById("main"), rootMargin: "1600px 0px" }),
+  show(c) {
+    const want = Covers.near.has(c) ? c.src : null;
+    if (want && c.img.getAttribute("src") !== want) c.img.src = want;
+    else if (!want && c.img.hasAttribute("src")) c.img.removeAttribute("src");
+  },
+};
+
 function card(id) {
   let c = cards.get(id);
   if (c) return c;
@@ -554,12 +861,13 @@ function card(id) {
   c = { el, wrap: q(".wrap"), img: q(".cover"), over: q(".over"), icon: q(".over i"), tag: q(".tag"), ctrls: q(".ctrls"),
         bar: q(".bar"), barFill: q(".bar i"), name: q(".name"), meta: q(".meta"), action: q(".action"), d: {} };
   cards.set(id, c);
+  Covers.watch.observe(el);
   return c;
 }
 
 function updateCard(c, g) {
   const d = c.d;
-  if (d.cover !== g.cover) c.img.src = `${g.cover}&t=${T}`;
+  if (d.cover !== g.cover) { c.src = `${g.cover}&t=${T}`; Covers.show(c); }
   if (d.name !== g.name) { c.name.textContent = g.name; c.name.title = g.name; }
   if (d.meta !== g.meta || d.metaColor !== g.metaColor) { c.meta.textContent = g.meta; c.meta.className = `meta c-${g.metaColor}`; }
   if (d.action !== g.action || d.actionColor !== g.actionColor || d.clickable !== g.clickable) {
@@ -949,9 +1257,24 @@ const Sfx = {
       for (let i = 0; i < n; i++) data[i] = Math.random() * 2 - 1;
     }
     if (this.ctx.state === "suspended") this.ctx.resume();
+    this.rest();
+  },
+  // a running AudioContext keeps a live audio stream (and an audio process) open the whole time;
+  // it rests a few seconds after the last sound (not while the intro's music plays)
+  rest() {
+    clearTimeout(this.restTimer);
+    this.restTimer = setTimeout(() => {
+      if (Music.ctx) return this.rest();
+      if (this.ctx && this.ctx.state === "running") this.ctx.suspend();
+    }, 4000);
+  },
+  wake() {
+    if (this.ctx.state === "suspended") this.ctx.resume();
+    this.rest();
   },
   tone(freq, at, dur, type = "sine", vol = 0.4, slide = null) {
     if (!this.on || !this.ctx) return;
+    this.wake();
     const t = this.ctx.currentTime + at, o = this.ctx.createOscillator(), g = this.ctx.createGain();
     o.type = type; o.frequency.setValueAtTime(freq, t);
     if (slide) o.frequency.exponentialRampToValueAtTime(slide, t + dur);
@@ -960,6 +1283,7 @@ const Sfx = {
   },
   hiss(at, dur, vol, freq, sweep = null, q = 1) {
     if (!this.on || !this.ctx) return;
+    this.wake();
     const t = this.ctx.currentTime + at, s = this.ctx.createBufferSource(), f = this.ctx.createBiquadFilter(), g = this.ctx.createGain();
     s.buffer = this.noise; f.type = "bandpass"; f.Q.value = q; f.frequency.setValueAtTime(freq, t);
     if (sweep) f.frequency.exponentialRampToValueAtTime(sweep, t + dur);
@@ -1257,6 +1581,10 @@ function keys(e) {
   if (!$("menu").hidden && e.key === "Escape") return closeMenu();
   if (e.key === "Escape" && !$("storePick").hidden) return ($("storePick").hidden = true);
   if (!$("look").hidden) { if (e.key === "Escape") $("look").hidden = true; return; }
+  if (Player.isOpen()) {
+    if (e.key === "Escape") { if (document.activeElement === $("muSearch") && $("muSearch").value) { $("muSearch").value = ""; Player.search(""); } else Player.close(); }
+    return;
+  }
   if (AddGames.open()) { if (e.key === "Escape") AddGames.close(); return; }
   if (e.key === "Escape" && !$("drawer").hidden) return ($("drawer").hidden = true);
   if (show.open) {
@@ -1385,6 +1713,7 @@ const Music = {
     const out = this.out;
     setTimeout(() => out.disconnect(), 2500);
     this.ctx = null;
+    Sfx.rest();  // (the whoosh plays out first)
   },
 };
 
@@ -1667,6 +1996,7 @@ function setup() {
   $("storePickCancel").onclick = () => { $("storePick").hidden = true; };
   AddGames.init();
   Look.init();
+  Player.init();
   for (const el of document.querySelectorAll("input")) el.autocomplete = "off";  // no "last typed" suggestions
   pump();
 }

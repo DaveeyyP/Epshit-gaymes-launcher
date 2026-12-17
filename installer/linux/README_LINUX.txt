@@ -19,7 +19,12 @@ What works:
   - Linux games and installers (.sh / .run): run as they are
   - Discord activity (normal, Flatpak, Snap Discord and Vesktop)
   - Deleting games puts them in the Trash
+  - Music player for Spotify: needs playerctl (sudo apt install playerctl); playlists and search
+    also need Spicetify (spicetify.app), then Music -> Connect
 Riot and Rockstar games are Windows-only launchers: those parts stay empty on Linux.
+
+The window uses Qt's web engine (lighter on memory). To use your system's GTK WebKit instead,
+install with:  ML_WEB=gtk bash install_linux.sh
 
 Your data (library, playtime, settings): ~/.local/share/MiniLauncher
 Problems: ~/.local/share/MiniLauncher/errors.log has the details.
