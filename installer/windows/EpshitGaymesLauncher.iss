@@ -28,7 +28,12 @@ UninstallDisplayName={#AppName}
 WizardStyle=modern
 Compression=lzma2/max
 SolidCompression=yes
-CloseApplications=yes
+; a running launcher is closed before its files are replaced (older launchers started the installer
+; while they were still closing); and a log in %TEMP% ("Setup Log ...") to see why an install failed
+CloseApplications=force
+CloseApplicationsFilter=*.exe,*.dll,*.pyd
+RestartApplications=no
+SetupLogging=yes
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
@@ -43,6 +48,7 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
-; (after a quiet update, the launcher's update window opens the new version itself)
+; after a quiet update (the launcher's own update): start the new version
+Filename: "{app}\{#AppExe}"; Flags: nowait; Check: WizardSilent
 
 ; Your library, playtime and settings live in %APPDATA%\MiniLauncher: uninstalling keeps them.

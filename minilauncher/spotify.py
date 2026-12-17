@@ -405,7 +405,11 @@ class WindowsMedia:
         } if props.title else {"track": None, "playing": playing, "position": 0}
 
     def state(self):
-        return self.call(self._state())
+        try:
+            return self.call(self._state())
+        except OSError:  # (Windows' media service restarted, e.g. Spotify closed: connect again next time)
+            self.manager = None
+            return None
 
     async def _do(self, cmd, arg):
         s = await self._session()

@@ -82,8 +82,9 @@ def download(info, progress=None):
 
 
 # The update window on Windows (PowerShell + WinForms, both built into Windows): it waits until the
-# launcher has closed (its files are locked while it runs), runs the installer silently, then opens the
-# new launcher. It's a separate program because the launcher's own files get replaced meanwhile.
+# launcher has closed (its files are locked while it runs) and runs the installer silently; the installer
+# starts the new launcher (if it fails, this opens the old one). It's a separate program because the
+# launcher's own files get replaced meanwhile.
 WIN_HELPER = r"""
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
@@ -157,10 +158,11 @@ $timer.Add_Tick({
       $sub.Text = "Done! Opening the launcher..."
       $bar.Style = "Continuous"
       $bar.Value = 100
+      # (the installer itself starts the new version)
     } else {
       [System.Windows.Forms.MessageBox]::Show("The update couldn't be installed (code $($script:proc.ExitCode)). The launcher opens with the version you had.`n`nDetails: $log", "Epshit Gaymes Launcher") | Out-Null
+      Start-Process -FilePath $exe
     }
-    Start-Process -FilePath $exe
     $script:stage = "done"
     $close = New-Object System.Windows.Forms.Timer
     $close.Interval = 900
