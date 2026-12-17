@@ -1,0 +1,73 @@
+# Builds both installers on GitHub's own machines and publishes them as a release.
+# Make a release:  git tag v1.0.0 && git push origin v1.0.0   (or run it by hand: Actions -> Run workflow)
+name: Build installers
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install build tools
+        run: python -m pip install --upgrade pip pyinstaller pywebview psutil pillow legendary-gl
+      - name: Build the program
+        run: >
+          python -m PyInstaller --noconfirm --clean --windowed --name "Epshit Gaymes Launcher"
+          --icon "minilauncher\web\icon.ico" --add-data "minilauncher\web;minilauncher\web"
+          --collect-submodules legendary --collect-data webview --collect-data pythonnet --hidden-import clr launcher.py
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart("v")
+          if ("${{ github.ref_type }}" -ne "tag") { $version = "0.0.${{ github.run_number }}" }
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+          & $iscc "/DAppVersion=$version" "installer\windows\EpshitGaymesLauncher.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: dist-installer/EpshitGaymesLauncher-Windows-Setup.exe
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the installer
+        run: bash installer/linux/make_installer.sh dist-installer
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-installer
+          path: dist-installer/EpshitGaymesLauncher-Linux-Installer.sh
+
+  release:
+    needs: [windows, linux]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: Epshit Gaymes Launcher ${{ github.ref_name }}
+          body: |
+            **Windows:** download `EpshitGaymesLauncher-Windows-Setup.exe` and run it.
+            **Linux:** download `EpshitGaymesLauncher-Linux-Installer.sh`, then run `bash EpshitGaymesLauncher-Linux-Installer.sh` in a terminal.
+          files: |
+            out/EpshitGaymesLauncher-Windows-Setup.exe
+            out/EpshitGaymesLauncher-Linux-Installer.sh

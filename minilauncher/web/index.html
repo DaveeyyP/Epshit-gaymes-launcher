@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Epshit Gaymes Launcher</title>
+<link rel="icon" href="logo.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="intro-on">
+<div class="intro" id="intro">
+  <canvas id="introFx"></canvas>
+  <div class="intro-sky">
+    <div class="intro-planet"><i class="pring back"></i><i class="ball"></i><i class="pring front"></i></div>
+    <div class="intro-sun"></div>
+    <div class="intro-cloud c1"></div><div class="intro-cloud c2"></div><div class="intro-cloud c3"></div>
+    <svg class="intro-mountains back" viewBox="0 0 1600 260" preserveAspectRatio="none"><path d="M0 260 L0 170 L120 120 L210 150 L330 70 L430 130 L520 95 L640 160 L760 60 L880 140 L980 100 L1090 150 L1200 80 L1310 140 L1420 110 L1520 150 L1600 120 L1600 260 Z"/></svg>
+    <canvas class="intro-city" id="introCity"></canvas>
+    <svg class="intro-mountains front" viewBox="0 0 1600 260" preserveAspectRatio="none"><path d="M0 260 L0 210 L90 180 L200 220 L300 160 L380 200 L470 175 L560 225 L1040 225 L1120 170 L1230 205 L1320 150 L1430 200 L1510 175 L1600 200 L1600 260 Z"/></svg>
+    <canvas class="intro-palms" id="introPalms"></canvas>
+  </div>
+  <div class="intro-floor"><div class="intro-grid"></div></div>
+  <div class="intro-reflect"></div>
+  <div class="intro-haze"></div>
+  <div class="intro-horizon"></div>
+  <div class="intro-stage">
+    <div class="intro-rays"></div>
+    <div class="intro-core"></div>
+    <div class="intro-ring"></div><div class="intro-ring r2"></div>
+    <div class="intro-logo-wrap" id="introTilt"><div class="intro-logo" id="introLogo"></div></div>
+    <div class="intro-word" data-text="EPSHIT GAYMES LAUNCHER"><span class="" style="--i:0">E</span><span class="" style="--i:1">P</span><span class="" style="--i:2">S</span><span class="" style="--i:3">H</span><span class="" style="--i:4">I</span><span class="" style="--i:5">T</span><i class="gap"></i><span class="" style="--i:6">G</span><span class="" style="--i:7">A</span><span class="" style="--i:8">Y</span><span class="" style="--i:9">M</span><span class="" style="--i:10">E</span><span class="" style="--i:11">S</span><i class="gap"></i><span class="hl" style="--i:12">L</span><span class="hl" style="--i:13">A</span><span class="hl" style="--i:14">U</span><span class="hl" style="--i:15">N</span><span class="hl" style="--i:16">C</span><span class="hl" style="--i:17">H</span><span class="hl" style="--i:18">E</span><span class="hl" style="--i:19">R</span><i class="intro-shine"></i></div>
+    <div class="intro-line"></div>
+  </div>
+  <div class="intro-flash"></div>
+  <div class="intro-scan"></div>
+  <div class="intro-sub">click or press any key to continue</div>
+  <button class="intro-sound" id="introSound" title="Sound on/off">🔊</button>
+</div>
+
+<div class="world" id="world" aria-hidden="true">
+  <div class="world-sky">
+    <div class="world-glow"></div>
+    <div class="world-sun"></div>
+    <svg class="world-mtn back" viewBox="0 0 1600 260" preserveAspectRatio="none"><path d="M0 260 L0 170 L120 120 L210 150 L330 70 L430 130 L520 95 L640 160 L760 60 L880 140 L980 100 L1090 150 L1200 80 L1310 140 L1420 110 L1520 150 L1600 120 L1600 260 Z"/></svg>
+    <svg class="world-mtn front" viewBox="0 0 1600 260" preserveAspectRatio="none"><path d="M0 260 L0 210 L90 180 L200 220 L300 160 L380 200 L470 175 L560 225 L1040 225 L1120 170 L1230 205 L1320 150 L1430 200 L1510 175 L1600 200 L1600 260 Z"/></svg>
+  </div>
+  <div class="world-floor"><div class="world-grid"></div></div>
+  <div class="world-horizon"></div>
+  <div class="world-fade"></div>
+  <div class="world-embers"><i style="--x:8%;--d:0s;--t:11s"></i><i style="--x:21%;--d:3.5s;--t:14s"></i><i style="--x:34%;--d:7s;--t:12s"></i><i style="--x:47%;--d:1.8s;--t:15s"></i><i style="--x:59%;--d:5.2s;--t:13s"></i><i style="--x:71%;--d:9s;--t:11s"></i><i style="--x:83%;--d:2.6s;--t:16s"></i><i style="--x:94%;--d:6.4s;--t:12s"></i></div>
+</div>
+
+<aside class="side">
+  <img class="side-logo" src="logo.png" alt="" draggable="false">
+  <div class="logo">EPSHIT GAYMES <b>LAUNCHER</b></div>
+  <div class="logo-line"></div>
+
+  <nav>
+    <button class="nav" data-act="scan"><span class="ico">⌕</span>Scan for games</button>
+    <button class="nav" id="addBtn"><span class="ico">＋</span>Add games…</button>
+    <button class="nav" id="lookBtn"><span class="ico">🎨</span>Appearance</button>
+    <button class="nav" id="dlBtn"><span class="ico">⬇</span>Downloads<b class="badge" id="dlBadge" hidden></b></button>
+    <button class="nav special" id="randomBtn"><span class="ico dice">🎲</span>Random game</button>
+  </nav>
+
+  <section class="stat">
+    <div class="label">TOTAL PLAYTIME</div>
+    <div class="big" id="total">0m</div>
+    <div class="small" id="counts"></div>
+    <div id="status"></div>
+  </section>
+
+  <section class="stat">
+    <div class="label">EPIC ACCOUNT</div>
+    <div class="small text" id="epicText">Checking…</div>
+    <button class="nav slim" id="epicBtn" data-act="epic_sign_in" hidden><span class="ico">🔑</span>Sign in to Epic</button>
+  </section>
+
+  <section class="stat" id="discordBox" hidden>
+    <div class="label">DISCORD</div>
+    <div class="small text" id="discordText"></div>
+  </section>
+
+  <div class="pet awake" id="pet" title="Poke me">
+    <div class="pet-say" id="petSay"></div>
+    <div class="pet-z"><i>z</i><i>z</i><i>Z</i></div>
+    <svg class="pet-svg" viewBox="0 0 100 100">
+      <defs><linearGradient id="poo" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a86a35"/><stop offset="1" stop-color="#5c3818"/></linearGradient></defs>
+      <ellipse class="pet-shadow" cx="50" cy="94" rx="34" ry="4"/>
+      <g class="pet-body">
+        <ellipse cx="50" cy="79" rx="40" ry="14" fill="url(#poo)" stroke="#2a1608" stroke-width="3"/>
+        <ellipse cx="50" cy="61" rx="31" ry="13" fill="url(#poo)" stroke="#2a1608" stroke-width="3"/>
+        <ellipse cx="50" cy="44" rx="21" ry="10" fill="url(#poo)" stroke="#2a1608" stroke-width="3"/>
+        <path d="M44 36 Q46 22 56 20 Q50 27 55 34" fill="#a86a35" stroke="#2a1608" stroke-width="3" stroke-linejoin="round"/>
+        <ellipse cx="38" cy="73" rx="9" ry="3" fill="#d79a5f" opacity=".55"/><ellipse cx="42" cy="40" rx="6" ry="2.4" fill="#d79a5f" opacity=".55"/>
+        <g class="eyes open"><circle cx="40" cy="58" r="6.5" fill="#fff" stroke="#2a1608" stroke-width="2"/><circle cx="60" cy="58" r="6.5" fill="#fff" stroke="#2a1608" stroke-width="2"/>
+          <circle class="pupil" cx="41" cy="59" r="3.2" fill="#111"/><circle class="pupil" cx="61" cy="59" r="3.2" fill="#111"/></g>
+        <g class="eyes shut" fill="none" stroke="#2a1608" stroke-width="2.6" stroke-linecap="round"><path d="M34 59 Q40 62 46 59"/><path d="M54 59 Q60 62 66 59"/></g>
+        <g class="eyes happy" fill="none" stroke="#2a1608" stroke-width="2.8" stroke-linecap="round"><path d="M34 60 Q40 52 46 60"/><path d="M54 60 Q60 52 66 60"/></g>
+        <path class="mouth smile" d="M42 68 Q50 75 58 68" fill="none" stroke="#2a1608" stroke-width="2.6" stroke-linecap="round"/>
+        <ellipse class="mouth o" cx="50" cy="71" rx="4.5" ry="5" fill="#3a1408" stroke="#2a1608" stroke-width="2"/>
+        <path class="mouth flat" d="M44 70 L56 70" stroke="#2a1608" stroke-width="2.6" stroke-linecap="round"/>
+        <ellipse class="cheek" cx="31" cy="66" rx="4" ry="2.4" fill="#ff7ab0" opacity=".6"/><ellipse class="cheek" cx="69" cy="66" rx="4" ry="2.4" fill="#ff7ab0" opacity=".6"/>
+        <g class="dust"><path d="M10 72 L24 58 M10 72 L26 70 M10 72 L18 84 M14 68 Q19 66 21 71 Q17 76 13 76" fill="none" stroke="#d8d4e8" stroke-width="1" opacity=".8"/>
+          <circle cx="62" cy="40" r="1.6" fill="#cfc8bd"/><circle cx="35" cy="50" r="1.3" fill="#cfc8bd"/><circle cx="70" cy="72" r="1.8" fill="#cfc8bd"/><circle cx="52" cy="30" r="1.2" fill="#cfc8bd"/></g>
+      </g>
+    </svg>
+  </div>
+
+  <div class="tip">Right-click a game for more options<br><kbd>/</kbd> to search</div>
+</aside>
+
+<main id="main">
+  <header>
+    <div>
+      <h1>LIBRARY</h1>
+      <div class="h1-line"></div>
+    </div>
+    <label class="search">
+      <span>⌕</span>
+      <input id="search" placeholder="Search your games" spellcheck="false" autocomplete="off">
+    </label>
+  </header>
+  <div class="chips" id="chips"></div>
+
+  <section class="free" id="free" hidden>
+    <div class="free-head"><span class="free-title">🎁 FREE ON EPIC</span><span class="free-note">claim in the store window · it opens right here</span></div>
+    <div class="free-row" id="freeRow"></div>
+  </section>
+
+  <section class="hero" id="hero" hidden>
+    <div class="hero-bg" id="heroBg"></div>
+    <img class="hero-cover" id="heroCover" alt="">
+    <div class="hero-text">
+      <div class="hero-tag" id="heroTag">CONTINUE PLAYING</div>
+      <div class="hero-name" id="heroName"></div>
+      <div class="hero-meta" id="heroMeta"></div>
+      <button class="btn primary" id="heroPlay">▶&nbsp; PLAY</button>
+    </div>
+  </section>
+
+  <div class="grid" id="grid"></div>
+  <div class="empty" id="empty" hidden></div>
+</main>
+
+<div class="launch" id="launch" hidden>
+  <canvas id="launchFx"></canvas>
+  <div class="launch-card"><img id="launchImg" alt=""></div>
+  <div class="launch-text"><div class="launch-tag">LAUNCHING</div><div class="launch-name" id="launchName"></div><div class="launch-tip" id="launchTip"></div></div>
+  <div class="launch-flash"></div>
+</div>
+
+<aside class="drawer" id="drawer" hidden>
+  <div class="drawer-head">
+    <div><div class="drawer-title">DOWNLOADS</div><div class="drawer-speed" id="dlSpeed"></div></div>
+    <button class="drawer-x" id="drawerClose" title="Close">✕</button>
+  </div>
+  <div class="dl-list" id="dlList"></div>
+</aside>
+
+<div class="modal-back" id="storePick" hidden>
+  <div class="modal">
+    <div class="modal-icon">▶</div>
+    <div class="modal-text" id="storePickText"></div>
+    <div class="store-btns" id="storeBtns"></div>
+    <label class="remember"><input type="checkbox" id="storeRemember"> Remember my choice for this game</label>
+    <div class="modal-btns"><button class="btn" id="storePickCancel">Cancel</button></div>
+  </div>
+</div>
+
+<div class="modal-back" id="addPick" hidden>
+  <div class="modal wide">
+    <div class="add-head"><button class="btn small" id="addCancel">Cancel</button><div class="add-title">Add games</div><span></span></div>
+    <div class="add-list">
+      <button class="add-opt" data-add="setup"><span class="add-ico">⚙</span><span><b>Install a Windows game from its setup file</b><small>Runs the game's own installer (.exe or .msi), then adds the game</small></span><i>›</i></button>
+      <button class="add-opt" data-add="add_custom"><span class="add-ico">＋</span><span><b>Add a game that's already installed</b><small>Pick the game's .exe</small></span><i>›</i></button>
+      <button class="add-opt" data-add="add_roms"><span class="add-ico">🕹</span><span><b>Import ROMs</b><small>Pick an emulator and your ROM files, each one gets its own card</small></span><i>›</i></button>
+      <button class="add-opt" data-add="scan"><span class="add-ico">⟳</span><span><b>Scan the launchers again</b><small>Finds new Steam, Epic, Riot and Rockstar games</small></span><i>›</i></button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-back" id="setupForm" hidden>
+  <div class="modal wide">
+    <div class="add-head"><button class="btn small" id="setupBack">Back</button><div class="add-title">Install a game from its setup file</div><button class="btn small primary" id="setupGo">Install</button></div>
+    <div class="form">
+      <label>Setup file</label>
+      <div class="row"><input class="modal-input" id="setupFile" autocomplete="off" placeholder="setup.exe or .msi" spellcheck="false"><button class="btn small" id="setupFileBtn">📁</button></div>
+      <label>Game name</label>
+      <input class="modal-input" id="setupName" autocomplete="off" spellcheck="false">
+      <label>Install location</label>
+      <div class="row"><input class="modal-input" id="setupFolder" autocomplete="off" spellcheck="false"><button class="btn small" id="setupFolderBtn">📁</button></div>
+      <p class="form-where" id="setupWhere"></p>
+      <label class="remember"><input type="checkbox" id="setupBg" checked> Install in the background (no setup window, progress in Downloads)</label>
+      <label class="remember"><input type="checkbox" id="setupMute" checked> Mute the setup's sound (its music)</label>
+      <label class="remember"><input type="checkbox" id="setupDesktop"> Create desktop shortcut</label>
+      <label class="remember"><input type="checkbox" id="setupStart"> Create Start menu shortcut</label>
+      <p class="form-note">The game installs quietly while you keep using the launcher, and its % shows in ⬇ Downloads. If Windows asks for admin rights, click Yes. When it's done, the game is added to your library. (A few setups can't install quietly; their own window opens instead.)</p>
+    </div>
+  </div>
+</div>
+
+<div class="modal-back" id="look" hidden>
+  <div class="modal wide">
+    <div class="add-head"><span></span><div class="add-title">Appearance</div><button class="btn small" id="lookClose">Done</button></div>
+    <div class="look-label">Theme</div>
+    <div class="themes" id="themes">
+      <button class="theme" data-theme="neon"><i style="--s1:#a855f7;--s2:#22d3ee;--s3:#ff3fb4"></i><b>Neon</b><small>The original</small></button>
+      <button class="theme" data-theme="minimal"><i style="--s1:#64748b;--s2:#94a3b8;--s3:#cbd5e1"></i><b>Dark minimal</b><small>Calm grays</small></button>
+      <button class="theme" data-theme="pink"><i style="--s1:#ff2a9d;--s2:#ff9e3d;--s3:#c026d3"></i><b>Synthwave pink</b><small>Pink and sunset orange</small></button>
+      <button class="theme" data-theme="ocean"><i style="--s1:#0d9488;--s2:#06b6d4;--s3:#10b981"></i><b>Deep ocean</b><small>Teal and sea green</small></button>
+      <button class="theme" data-theme="toxic"><i style="--s1:#65a30d;--s2:#16a34a;--s3:#a3e635"></i><b>Toxic</b><small>Radioactive green</small></button>
+      <button class="theme" data-theme="blood"><i style="--s1:#dc2626;--s2:#f97316;--s3:#7f1d1d"></i><b>Blood moon</b><small>Red on black</small></button>
+      <button class="theme" data-theme="gold"><i style="--s1:#ca8a04;--s2:#eab308;--s3:#a16207"></i><b>Royal gold</b><small>Black and gold</small></button>
+      <button class="theme" data-theme="ice"><i style="--s1:#0284c7;--s2:#38bdf8;--s3:#e0f2fe"></i><b>Arctic</b><small>Ice blue and white</small></button>
+      <button class="theme" data-theme="vapor"><i style="--s1:#f472b6;--s2:#2dd4bf;--s3:#a78bfa"></i><b>Vaporwave</b><small>Pastel pink and aqua</small></button>
+    </div>
+    <div class="look-label">Background scene</div>
+    <div class="scenes" id="scenes">
+      <button class="scene" data-scene="synthwave"><span>🌅</span><b>Synthwave</b></button>
+      <button class="scene" data-scene="garden"><span>🌷</span><b>Night garden</b></button>
+      <button class="scene" data-scene="space"><span>🪐</span><b>Deep space</b></button>
+      <button class="scene" data-scene="beach"><span>🌊</span><b>Moonlit beach</b></button>
+      <button class="scene" data-scene="city"><span>🌧</span><b>Rainy city</b></button>
+      <button class="scene" data-scene="snow"><span>🏔</span><b>Snowy peaks</b></button>
+      <button class="scene" data-scene="none"><span>⬛</span><b>None</b></button>
+    </div>
+    <div class="look-label">Performance</div>
+    <label class="remember"><input type="checkbox" id="fpsMode"> FPS-friendly mode: pause the launcher's animations and effects while a game is running</label>
+  </div>
+</div>
+
+<div class="menu" id="menu" hidden></div>
+
+<div class="modal-back" id="modal" hidden>
+  <div class="modal">
+    <div class="modal-icon" id="modalIcon"></div>
+    <div class="modal-text" id="modalText"></div>
+    <input class="modal-input" id="modalInput" autocomplete="off" spellcheck="false" hidden>
+    <div class="modal-btns" id="modalBtns"></div>
+  </div>
+</div>
+
+<div class="show" id="show" hidden>
+  <canvas id="fx"></canvas>
+  <div class="rays" id="rays"></div>
+  <div class="halo" id="halo"></div>
+  <div class="beam" id="beam"></div>
+  <div class="flyers" id="flyers"></div>
+  <div class="gift" id="gift">
+    <div class="lid" id="lid"><i class="bow l"></i><i class="bow r"></i><i class="knot"></i></div>
+    <div class="box"><i class="ribbon"></i></div>
+  </div>
+  <div class="pick" id="pick">
+    <div class="pick-card" id="pickCard"><img id="pickImg" alt=""><i class="foil"></i></div>
+  </div>
+  <div class="pick-info" id="pickInfo">
+    <div class="pick-tag" id="pickTag"></div>
+    <div class="pick-name" id="pickName"></div>
+    <div class="pick-meta" id="pickMeta"></div>
+    <div class="pick-btns">
+      <button class="btn primary" id="pickMain"></button>
+      <button class="btn" id="pickAgain">🎲&nbsp; ROLL AGAIN</button>
+      <button class="btn" id="pickClose">CLOSE</button>
+    </div>
+  </div>
+  <button class="sound" id="soundBtn" title="Sound on/off">🔊</button>
+  <div class="skip" id="skipHint">click to skip · Esc to close</div>
+</div>
+
+<div class="fly" id="fly" hidden><svg viewBox="0 0 40 30">
+    <ellipse class="wing l" cx="15" cy="9" rx="9" ry="5" fill="rgba(220,235,255,.55)" stroke="rgba(255,255,255,.7)" stroke-width=".8"/>
+    <ellipse class="wing r" cx="25" cy="9" rx="9" ry="5" fill="rgba(220,235,255,.55)" stroke="rgba(255,255,255,.7)" stroke-width=".8"/>
+    <ellipse cx="20" cy="17" rx="8" ry="6" fill="#1d2a22"/><ellipse cx="20" cy="16" rx="5" ry="3" fill="#3f6b4a" opacity=".6"/>
+    <circle cx="20" cy="9" r="4.2" fill="#14181a"/><circle cx="17.6" cy="8" r="2" fill="#a3122a"/><circle cx="22.4" cy="8" r="2" fill="#a3122a"/>
+    <path d="M14 20 L9 26 M20 22 L20 28 M26 20 L31 26" stroke="#111" stroke-width="1.2" stroke-linecap="round"/>
+  </svg></div>
+<div class="toast" id="toast" hidden></div>
+
+<script src="scenes.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
