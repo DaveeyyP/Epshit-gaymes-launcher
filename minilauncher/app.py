@@ -663,8 +663,9 @@ class App:
             crashlog.log(f"game started: {(self.store.get(gid) or {}).get('name', gid)}")
         for gid in self.prev_running - running:
             crashlog.log(f"game closed: {(self.store.get(gid) or {}).get('name', gid)}")
-        # while you play, the window closes (its web engine uses hundreds of MB) and opens again after
-        if running and not self.prev_running and self.win_proc and bridge.page_settings.get("ml-autoclose") != "off":
+        # while you play, the window closes (its web engine uses hundreds of MB) and opens again when every
+        # game has closed. Opened in between (to start another game), it closes again when that one starts.
+        if running - self.prev_running and self.win_proc and bridge.page_settings.get("ml-autoclose") != "off":
             self.auto_closed = True
             bridge.window_call("close", wait=False)
             crashlog.log("window closed while playing (frees its memory)")
