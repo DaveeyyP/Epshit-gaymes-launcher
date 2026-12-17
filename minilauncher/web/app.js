@@ -41,7 +41,7 @@ async function api(name, ...args) {
 }
 
 async function pump() {  // waits for news from Python: the library's state, dialogs
-  let v = -1, last = 0;
+  let v = -1, last = -1;  // (-1: a page that just opened starts from now, without old messages)
   for (;;) {
     try {
       const r = await fetch(`/api/events?after=${last}&v=${v}`, { headers: { "X-Token": T } });
@@ -191,16 +191,19 @@ const Theme = {
 Theme.load();
 
 // ---------------------------------------------------------------- background scenes
+// Lite mode: no intro and no animated background (less memory and CPU)
+const Lite = { on: () => Prefs.getItem("ml-lite") === "on" };
+
 const Scene = {
   NAMES: ["synthwave", "garden", "space", "beach", "city", "snow", "none"],
   init() {
     this.original = $("world").innerHTML;  // the synthwave scene, as written in the page
-    this.apply(Prefs.getItem("ml-scene") || "synthwave");
+    this.apply(Lite.on() ? "none" : Prefs.getItem("ml-scene") || "synthwave", false);
   },
-  apply(name) {
+  apply(name, save = true) {
     if (!this.NAMES.includes(name)) name = "synthwave";
     this.name = name;
-    Prefs.setItem("ml-scene", name);
+    if (save) Prefs.setItem("ml-scene", name);
     const w = $("world");
     this.renderer?.stop();
     this.renderer = null;
@@ -336,7 +339,18 @@ const Look = {
     $("lookClose").onclick = () => { $("look").hidden = true; };
     $("updateBtn").onclick = () => { api("check_update_now"); toast("Checking for updates…", 2000); };
     for (const b of document.querySelectorAll(".theme")) b.onclick = () => { Theme.apply(b.dataset.theme); this.mark(); };
-    for (const b of document.querySelectorAll(".scene")) b.onclick = () => { Scene.apply(b.dataset.scene); this.mark(); };
+    for (const b of document.querySelectorAll(".scene")) b.onclick = () => {
+      if (Lite.on()) { Prefs.setItem("ml-lite", "off"); $("liteMode").checked = false; }  // (picking a scene ends Lite mode)
+      Scene.apply(b.dataset.scene); this.mark();
+    };
+    $("liteMode").onchange = () => {
+      Prefs.setItem("ml-lite", $("liteMode").checked ? "on" : "off");
+      Scene.apply(Lite.on() ? "none" : Prefs.getItem("ml-scene") || "synthwave", false);
+      this.mark();
+    };
+    $("autoClose").onchange = () => Prefs.setItem("ml-autoclose", $("autoClose").checked ? "on" : "off");
+    $("trayMode").onchange = () => Prefs.setItem("ml-tray", $("trayMode").checked ? "on" : "off");
+    $("quitBtn").onclick = () => api("quit_app");
     $("fpsMode").onchange = () => {
       Prefs.setItem("ml-fps", $("fpsMode").checked ? "on" : "off");
       Calm.update(Calm.playing);
@@ -344,6 +358,10 @@ const Look = {
   },
   open() {
     $("fpsMode").checked = Calm.enabled();
+    $("liteMode").checked = Lite.on();
+    $("autoClose").checked = Prefs.getItem("ml-autoclose") !== "off";
+    $("trayMode").checked = Prefs.getItem("ml-tray") !== "off";
+    $("trayRow").hidden = !state.tray;
     $("versionText").textContent = state.version === "dev" ? "Version: dev (running from the source files)" : `Version ${state.version}`;
     $("updateBtn").hidden = !state.canUpdate;
     $("updateBtn").disabled = !!state.updating;
@@ -1988,7 +2006,11 @@ function playIntro() {
 }
 
 function setup() {
-  playIntro();
+  // the intro plays when the launcher starts, not when its window opens again (or in Lite mode)
+  if (new URLSearchParams(location.search).has("reopen") || Lite.on()) {
+    $("intro").remove();
+    document.body.classList.remove("intro-on");
+  } else playIntro();
   Pet.init();
   Fly.init();
   buildChips();

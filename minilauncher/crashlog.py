@@ -20,7 +20,7 @@ def _stamp():
     return time.strftime("%Y-%m-%d %H:%M:%S")
 
 
-def setup():
+def setup(note="launcher started"):
     global _file
     try:
         os.makedirs(DATA_DIR, exist_ok=True)
@@ -37,7 +37,7 @@ def setup():
     sys.excepthook = lambda t, v, tb: error("uncaught error", (t, v, tb))
     threading.excepthook = lambda a: error(f"error in thread {a.thread.name if a.thread else '?'}",
                                            (a.exc_type, a.exc_value, a.exc_traceback))
-    log("=== launcher started ===")
+    log(f"=== {note} ===")
 
 
 def log(text):

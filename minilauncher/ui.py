@@ -97,7 +97,12 @@ class Bridge:
         self.handlers = {}           # api name -> (function, wait for the result?)
         self.cover_source = None     # gid -> JPEG bytes (or None)
         self.loop = None
-        self.window = None           # the pywebview window, for file pickers
+        self.has_window = False      # is the window (its own process, window.py) open?
+        self.need_window = None      # set by the app: opens the window (e.g. for a dialog)
+        self.win_requests = []       # things only the window can do: {id, kind, args}
+        self.win_seq = 0
+        self.win_answers = {}        # request id -> [threading.Event, answer]
+        self.pending_dialogs = {}    # dialog id -> its event (shown again to a newly opened window)
         self.closing = False
         self.server = None
         # the page's own settings (theme, sound, ...). They live here and not in the page's storage,
@@ -150,9 +155,52 @@ class Bridge:
             self.event_seq += 1
             did = self.event_seq
         entry = self.answers[did] = [threading.Event(), None]
+        self.pending_dialogs[did] = dict(kind="dialog", id=did, type=kind, text=text, value=value)
+        if not self.has_window and self.need_window:
+            self.need_window()  # (a question needs a window to be asked in)
         self.emit("dialog", id=did, type=kind, text=text, value=value)
         entry[0].wait()
+        self.pending_dialogs.pop(did, None)
         return self.answers.pop(did)[1]
+
+    # ---------- things only the window can do (it's a separate process; window.py asks for them)
+    def window_call(self, kind, wait=True, timeout=None, **args):
+        if not self.has_window:
+            return None
+        with self.cv:
+            self.win_seq += 1
+            rid = self.win_seq
+            self.win_requests.append(dict(id=rid, kind=kind, args=args))
+            del self.win_requests[:-50]
+            entry = self.win_answers[rid] = [threading.Event(), None] if wait else None
+            self.cv.notify_all()
+        if not wait:
+            return None
+        entry[0].wait(timeout)
+        return self.win_answers.pop(rid, (None, None))[1]
+
+    def window_poll(self, after, timeout=30):
+        end = time.monotonic() + timeout
+        with self.cv:
+            while not self.closing and not any(r["id"] > after for r in self.win_requests):
+                left = end - time.monotonic()
+                if left <= 0:
+                    break
+                self.cv.wait(left)
+            return [r for r in self.win_requests if r["id"] > after]
+
+    def window_opened(self):
+        with self.cv:
+            self.win_requests.clear()  # (old requests were for the window that closed)
+            self.has_window = True
+
+    def window_gone(self):
+        with self.cv:
+            self.has_window = False
+            self.win_requests.clear()
+            for entry in self.win_answers.values():
+                if entry:
+                    entry[0].set()
 
     def close(self):
         self.closing = True
@@ -170,8 +218,8 @@ class Bridge:
         self.handlers[name] = (func, "direct" if direct else wait)
 
     def handle(self, name, args):
-        if name == "answer":
-            entry = self.answers.get(args[0])
+        if name in ("answer", "window_answer"):
+            entry = (self.answers if name == "answer" else self.win_answers).get(args[0])
             if entry:
                 entry[1] = args[1]
                 entry[0].set()
@@ -185,6 +233,11 @@ class Bridge:
         return None
 
     def wait_events(self, after, have_ver, timeout=20):
+        if after < 0:  # a page that just opened: the state now, and only questions still waiting for answers
+            with self.cv:
+                events = list(self.pending_dialogs.values())
+                return (f'{{"v":{self.state_ver},"last":{self.event_seq},"closing":{json.dumps(self.closing)},'
+                        f'"state":{self.state},"events":{json.dumps(events, ensure_ascii=False)}}}')
         end = time.monotonic() + timeout
         with self.cv:
             while (not self.closing and self.state_ver == have_ver
@@ -231,6 +284,9 @@ class Bridge:
                 query = parse_qs(url.query)
                 if url.path.startswith(("/api/", "/cover/")) and not self._authorized(query):
                     return self.send_error(403)
+                if url.path == "/api/window_poll":
+                    body = json.dumps(bridge.window_poll(int(query.get("after", ["0"])[0])))
+                    return self._send(200, body.encode("utf-8"), "application/json")
                 if url.path == "/api/events":
                     body = bridge.wait_events(int(query.get("after", ["0"])[0]), int(query.get("v", ["-1"])[0]))
                     return self._send(200, body.encode("utf-8"), "application/json")
@@ -262,7 +318,7 @@ class Bridge:
                 if not url.path.startswith("/api/"):
                     return self.send_error(404)
                 name = url.path[len("/api/"):]
-                if name != "answer" and name not in bridge.handlers:
+                if name not in ("answer", "window_answer") and name not in bridge.handlers:
                     return self.send_error(404)
                 length = int(self.headers.get("Content-Length") or 0)
                 args = json.loads(self.rfile.read(length) or b"[]") if length else []
@@ -305,32 +361,20 @@ class _SimpleDialog:
 
 
 class _FileDialog:
-    """Windows' own file pickers (through pywebview)."""
+    """The system's own file pickers, shown by the window (window.py)."""
+
+    @staticmethod
+    def _types(filetypes):
+        return [f"{name} ({pattern.replace(' ', ';')})" for name, pattern in filetypes]
 
     def askopenfilename(self, title="", filetypes=(), **kw):
-        if not bridge.window:
-            return ""
-        import webview
-        types = tuple(f"{name} ({pattern.replace(' ', ';')})" for name, pattern in filetypes)
-        result = bridge.window.create_file_dialog(webview.FileDialog.OPEN, file_types=types)
-        return result[0] if result else ""
+        return bridge.window_call("file_dialog", mode="open", types=self._types(filetypes)) or ""
 
     def askopenfilenames(self, title="", filetypes=(), **kw):
-        if not bridge.window:
-            return []
-        import webview
-        types = tuple(f"{name} ({pattern.replace(' ', ';')})" for name, pattern in filetypes)
-        result = bridge.window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=True, file_types=types)
-        return list(result or [])
+        return bridge.window_call("file_dialog", mode="many", types=self._types(filetypes)) or []
 
     def askdirectory(self, title="", initialdir="", **kw):
-        if not bridge.window:
-            return ""
-        import webview
-        result = bridge.window.create_file_dialog(webview.FileDialog.FOLDER, directory=initialdir or "")
-        if isinstance(result, (list, tuple)):
-            result = result[0] if result else ""
-        return result or ""
+        return bridge.window_call("file_dialog", mode="folder", directory=initialdir or "") or ""
 
 
 messagebox, simpledialog, filedialog = _MessageBox(), _SimpleDialog(), _FileDialog()

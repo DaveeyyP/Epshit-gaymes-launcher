@@ -6,10 +6,10 @@ cd /d "%~dp0..\.."
 set PY=python
 where python >nul 2>nul || set PY=py
 echo Installing / updating the build tools...
-%PY% -m pip install --upgrade pyinstaller pywebview psutil pillow legendary-gl winrt-runtime winrt-Windows.Foundation winrt-Windows.Foundation.Collections winrt-Windows.Media.Control winrt-Windows.Storage.Streams || goto failed
+%PY% -m pip install --upgrade pyinstaller pywebview psutil pillow legendary-gl winrt-runtime winrt-Windows.Foundation winrt-Windows.Foundation.Collections winrt-Windows.Media.Control winrt-Windows.Storage.Streams pystray || goto failed
 echo.
 echo Building the program... (a minute or two)
-%PY% -m PyInstaller --noconfirm --clean --windowed --name "Epshit Gaymes Launcher" --icon "minilauncher\web\icon.ico" --add-data "minilauncher\web;minilauncher\web" --collect-submodules legendary --collect-data webview --collect-data pythonnet --hidden-import clr --collect-all winrt --exclude-module numpy --exclude-module setuptools launcher.py || goto failed
+%PY% -m PyInstaller --noconfirm --clean --windowed --name "Epshit Gaymes Launcher" --icon "minilauncher\web\icon.ico" --add-data "minilauncher\web;minilauncher\web" --collect-submodules legendary --collect-data webview --collect-data pythonnet --hidden-import clr --collect-all winrt --hidden-import pystray._win32 --exclude-module numpy --exclude-module setuptools launcher.py || goto failed
 set ISCC=%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe
 if not exist "%ISCC%" set ISCC=%ProgramFiles%\Inno Setup 6\ISCC.exe
 if not exist "%ISCC%" (

@@ -14,6 +14,7 @@ Where things are (folder "minilauncher"):
   epic_free.py       Epic's free games           steam.py      Steam games, downloads, playtime
   riot.py, rockstar.py   Riot and Rockstar games covers.py     cover art and placeholders
   installer.py       setup files, ROMs, deleting games         discord.py    Discord activity
+  window.py          the window (its own process)              background.py tray, one copy at a time
   spotify.py         the music player (with spicetify_bridge.py)
   updater.py         updates from GitHub releases              crashlog.py   errors.log
 """
@@ -54,10 +55,16 @@ if len(sys.argv) > 1 and sys.argv[1] == "--epic-playtime":  # reads your Epic pl
     exec(compile(PLAYTIME_SCRIPT, "epic-playtime", "exec"))
     sys.exit(0)
 
+if len(sys.argv) > 2 and sys.argv[1] == "--window":  # the window, as its own process (see window.py)
+    from minilauncher.window import run
+    sys.exit(run(sys.argv[2]))
+
 if not all(importlib.util.find_spec(m) for m in ("psutil", "PIL", "webview")):
     raise SystemExit("Missing dependencies. Run:  pip install psutil pillow pywebview")
 
-from minilauncher.app import App
-
 if __name__ == "__main__":
+    from minilauncher.background import show_running_copy
+    if show_running_copy():  # already running: its window comes up instead
+        sys.exit(0)
+    from minilauncher.app import App
     App().run()

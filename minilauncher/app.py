@@ -5,7 +5,6 @@ import os
 import queue
 import re
 import shutil
-import sys
 import subprocess
 import threading
 import time
@@ -35,6 +34,7 @@ from . import installer
 from .discord import DiscordPresence, activity_for, browsing_activity, LOGO
 from .ui import Loop, bridge, messagebox, filedialog, simpledialog
 from .spotify import Spotify, install_bridge, remove_bridge
+from .background import remember_instance, forget_instance, start_window, make_tray
 
 
 class App:
@@ -62,7 +62,6 @@ class App:
         self.discord_images = {}         # gid -> cover URL Discord can show
         self.opened_at = time.time()     # Discord shows how long the launcher has been open
         self.free = []                   # Epic's free games right now / next (epic_free.py)
-        self.store_window = None         # the Epic store window, when open
         self.groups = {}                 # card id -> ids of the same game on other stores (merged cards)
         self.prev_running = set()        # to notice when a game closes (cloud saves upload then)
         self.syncing = {}                # gid -> "Downloading saves…" while Legendary syncs them
@@ -88,42 +87,115 @@ class App:
         bridge.api("spotify_link", lambda which: open_uri({
             "download": "https://www.spotify.com/download/", "spicetify": "https://spicetify.app/"}[which]))
         bridge.api("spotify_setup", self.spotify_setup)
+        # the window is its own process (window.py): closing it frees the web engine's memory
+        self.url = None
+        self.win_proc = None
+        self.win_lock = threading.Lock()
+        self.win_crashes = []            # when the window process died (it's reopened, a few times)
+        self.auto_closed = False         # closed because a game started: it opens again when the game ends
+        self.quitting = False
+        self.quit_event = threading.Event()
+        self.tray = None                 # Windows' tray icon (background.py)
+        self.told_tray = False
+        bridge.need_window = lambda: self.open_window(reopen=True)
+        bridge.api("show_window", self.open_window)  # (the launcher was started again)
+        bridge.api("quit_app", self.quit)
+        bridge.api("store_closed", self.store_closed)
 
     def run(self):
-        """Starts everything and opens the window (returns when it's closed)."""
+        """Starts everything and opens the window. Returns when the launcher quits (from the tray, or by
+        closing the window when there's no tray and no game running)."""
         crashlog.setup()
-        if os.name == "nt":
-            try:  # its own taskbar button (with the launcher's icon) instead of Python's
-                import ctypes
-                ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("EpshitGaymes.Launcher")
-            except Exception:
-                pass
         for t in (self.tracker, self.covers, self.steam_progress, self.discord, self.spotify):
             t.start()
         self.loop.start()
         self.loop.call(self.start)
-        url = bridge.serve()
-        # let the intro play its music without waiting for a click (and keep pywebview's own option)
-        os.environ.setdefault("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-                              "--disable-features=ElasticOverscroll --autoplay-policy=no-user-gesture-required")
-        # Linux (Qt's Chromium): the page needs far less graphics memory than Chromium reserves for a browser
-        os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS",
-                              "--force-gpu-mem-available-mb=256 --force-gpu-mem-discardable-limit-mb=64")
-        import webview
-        window = webview.create_window(APP_NAME, url, width=1360, height=840, min_size=(900, 560),
-                                       background_color="#07070c")
-        bridge.window = window
-        # answer any open dialog first (bridge.close), so the launcher isn't stuck waiting for it
-        window.events.closing += lambda: (bridge.close(), self.loop.call(self.on_close))[1]
-        if IS_WIN:  # (these talk to Windows / WebView2 directly)
-            window.events.shown += lambda: (dark_title_bar(window), window_icon(window))
-            window.events.loaded += lambda: (no_autofill(window), watch_webview(window))
-            webview.start(private_mode=False)  # private_mode off: the page remembers e.g. sound on/off
-        else:  # Linux: GTK (WebKit) or Qt (QtWebEngine), whichever is installed; the logo as the window icon
-            window.events.shown += lambda: light_webkit(window)
-            webview.start(private_mode=False, icon=os.path.join(os.path.dirname(os.path.abspath(__file__)), "web", "logo.png"))
-        bridge.close()
+        self.url = bridge.serve()
+        remember_instance(self.url)
+        self.tray = make_tray(self.open_window, lambda: self.loop.call_soon(self.quit))
+        self.open_window()
+        if self.tray:
+            try:
+                self.tray.run()  # (until quit() stops it)
+            except Exception:
+                crashlog.error("tray icon")
+                self.tray = None
+        self.quit_event.wait()
         self.loop.stop()
+
+    # ---------- the window (window.py, its own process)
+    def open_window(self, reopen=False):
+        """Opens the window, or brings it to the front if it's open. reopen: skip the intro."""
+        with self.win_lock:
+            if self.quitting or not self.url:
+                return
+            self.auto_closed = False
+            if self.win_proc and self.win_proc.poll() is None:
+                bridge.window_call("focus", wait=False)
+                return
+            bridge.window_opened()
+            try:
+                proc = self.win_proc = start_window(self.url + ("&reopen=1" if reopen else ""))
+            except Exception:
+                crashlog.error("opening the window")
+                bridge.window_gone()
+                return
+        threading.Thread(target=lambda: (proc.wait(), self.loop.call_soon(self.window_closed, proc)),
+                         daemon=True, name="window-watch").start()
+
+    def window_closed(self, proc):
+        with self.win_lock:
+            if proc is not self.win_proc:
+                return
+            self.win_proc = None
+            bridge.window_gone()
+        if self.quitting or self.auto_closed:
+            return
+        if proc.returncode not in (0, None):  # it died (not closed by you): open it again, a few times
+            crashlog.log(f"window process ended unexpectedly (code {proc.returncode})")
+            now = time.time()
+            self.win_crashes = [t for t in self.win_crashes if now - t < 120] + [now]
+            if len(self.win_crashes) <= 3:
+                return self.open_window(reopen=True)
+        if self.tray and bridge.page_settings.get("ml-tray") != "off":  # keeps running in the tray
+            if not self.told_tray:
+                self.told_tray = True
+                try:
+                    self.tray.notify("Still running in the tray: playtime, Discord and music keep working. "
+                                     "Right-click the icon to quit.", APP_NAME)
+                except Exception:
+                    pass
+            return
+        if self.tracker.running:  # a game is running: keep tracking it, and come back when it closes
+            self.auto_closed = True
+            return
+        self.quit()
+
+    def quit(self):
+        """Closes the window and the launcher (downloads pause; Resume continues them next time)."""
+        if self.quitting:
+            return
+        with self.win_lock:
+            self.quitting = True
+            proc = self.win_proc
+        if proc and proc.poll() is None:
+            bridge.window_call("close", wait=False)
+            try:
+                proc.wait(8)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        self.on_close()
+        forget_instance()
+        if self.tray:
+            try:
+                self.tray.stop()
+            except Exception:
+                pass
+        self.quit_event.set()
+
+    def store_closed(self):
+        self.epic_sync(True)  # a game claimed in the store window shows up in the library
+        self.load_free_games_once()
 
     def start(self):
         self.refresh_riot_covers()
@@ -225,7 +297,8 @@ class App:
             free=free, games=cards, epic=epic, downloads=downloads, downloadSpeed=fmt_size(total_speed) + "/s", status=list(self.library_status.values()), discord=self.discord.status,
             total=fmt_time(sum(g.get("playtime", 0) for g in games)),
             installedCount=sum(1 for g in games if g.get("installed", True)),
-            version=VERSION, canUpdate=updater.can_update(), updating=self.updating))
+            version=VERSION, canUpdate=updater.can_update(), updating=self.updating,
+            tray=bool(self.tray)))
 
     def card_view(self, g, running):
         """What a game's card should show right now."""
@@ -340,6 +413,9 @@ class App:
             return
         if info["version"] in self.declined_updates and not by_hand:
             return
+        if self.tracker.running and not by_hand:  # not in the middle of a game: asks again in 10 minutes
+            self.after(10 * 60 * 1000, lambda: self.offer_update(info))
+            return
         if not messagebox.askyesno(APP_NAME, f"Version {info['version']} of {APP_NAME} is out (you have {VERSION}).\n\n"
                                    "Update now? The launcher downloads and installs it, then opens again. "
                                    "Your library and settings stay."):
@@ -381,7 +457,7 @@ class App:
             return
         crashlog.log(f"updating to {info['version']}: closing for the installer")
         self.set_update(version=info["version"], stage="install")
-        self.after(1500, lambda: bridge.window and bridge.window.destroy())
+        self.after(1500, self.quit)
 
     def load_epic_playtime(self):
         """Reads Epic's own playtime records (through Legendary's sign-in) now and every 30 minutes."""
@@ -587,6 +663,13 @@ class App:
             crashlog.log(f"game started: {(self.store.get(gid) or {}).get('name', gid)}")
         for gid in self.prev_running - running:
             crashlog.log(f"game closed: {(self.store.get(gid) or {}).get('name', gid)}")
+        # while you play, the window closes (its web engine uses hundreds of MB) and opens again after
+        if running and not self.prev_running and self.win_proc and bridge.page_settings.get("ml-autoclose") != "off":
+            self.auto_closed = True
+            bridge.window_call("close", wait=False)
+            crashlog.log("window closed while playing (frees its memory)")
+        elif not running and self.prev_running and self.auto_closed:
+            self.open_window(reopen=True)
         for gid in self.prev_running - running:
             g = self.store.get(gid)
             if g and g["source"] == "epic" and g.get("managed") and self.legendary_ok \
@@ -605,27 +688,9 @@ class App:
         self.after(3 * 3600 * 1000, self.load_free_games)
 
     def open_store(self, url):
-        """Opens Epic's store page in a launcher window, to claim a free game there (Epic asks you to
+        """Opens Epic's store page in a window of its own, to claim a free game there (Epic asks you to
         sign in the first time; it stays signed in). Closing it refreshes your Epic library."""
-        import webview
-        if self.store_window:
-            try:
-                self.store_window.load_url(url)
-                self.store_window.restore()
-                return
-            except Exception:
-                self.store_window = None
-        w = webview.create_window("Epic Games Store", url, width=1280, height=860, min_size=(800, 560),
-                                  background_color="#121212")
-        self.store_window = w
-
-        def closed():
-            self.store_window = None
-            self.loop.call_soon(self.epic_sync, True)  # a claimed game shows up in the library
-            self.loop.call_soon(self.load_free_games_once)
-
-        w.events.closed += closed
-        w.events.shown += lambda: (dark_title_bar(w), window_icon(w))
+        bridge.window_call("store", wait=False, url=url)
 
     def load_free_games_once(self):
         threading.Thread(target=lambda: self.inbox.put(("free", free_games())), daemon=True).start()
@@ -1692,101 +1757,3 @@ class _Menu:
     def add_separator(self):
         if self.items and not self.items[-1].get("sep"):
             self.items.append(dict(sep=True))
-
-
-def window_icon(window):
-    """Windows: the launcher's logo as the window and taskbar icon (web/icon.ico)."""
-    try:
-        import ctypes
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web", "icon.ico")
-        hwnd = window.native.Handle.ToInt32()
-        user32 = ctypes.windll.user32
-        user32.LoadImageW.restype = ctypes.c_void_p
-        user32.SendMessageW.argtypes = (ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p)
-        for which, size in ((1, 256), (0, 32)):  # ICON_BIG, ICON_SMALL
-            icon = user32.LoadImageW(None, path, 1, size, size, 0x10)  # IMAGE_ICON, LR_LOADFROMFILE
-            if icon:
-                user32.SendMessageW(hwnd, 0x80, which, icon)        # WM_SETICON
-    except Exception:
-        pass
-
-
-def watch_webview(window):
-    """If WebView2's own processes fail (the page's renderer, the graphics process...), note it in
-    errors.log and load the page again, instead of leaving a dead window."""
-    try:
-        from System import Action
-        view = window.native.browser.webview
-
-        def attach():
-            core = view.CoreWebView2
-            if core is None or getattr(window, "_ml_watched", None) is core:
-                return
-            window._ml_watched = core
-
-            def failed(sender, args):
-                kind = str(args.ProcessFailedKind)
-                try:
-                    reason = str(args.Reason)
-                except Exception:
-                    reason = "?"
-                crashlog.log(f"WebView2 process failed: {kind} (reason: {reason})")
-                if "Render" in kind or "Frame" in kind:  # the page died: load it again
-                    try:
-                        sender.Reload()
-                        crashlog.log("page reloaded")
-                    except Exception:
-                        crashlog.error("reload after failure")
-            core.ProcessFailed += failed
-        view.Invoke(Action(attach))
-    except Exception:
-        crashlog.error("watching WebView2")
-
-
-def no_autofill(window):
-    """Turns off WebView2's memory of what was typed in text boxes (the suggestions under them)."""
-    try:
-        from System import Action
-        view = window.native.browser.webview  # pywebview's WebView2 control
-
-        def apply():
-            if view.CoreWebView2:
-                view.CoreWebView2.Settings.IsGeneralAutofillEnabled = False
-        view.Invoke(Action(apply))  # it can only be changed from the window's own thread
-    except Exception:
-        pass
-
-
-def light_webkit(window):
-    """Linux with GTK's WebKit: its default "web browser" cache mode keeps every picture it ever showed
-    in memory (for back/forward browsing). The launcher is one page, so the "document viewer" mode fits:
-    measured ~1 GB -> much less on a 550-game library. (Does nothing with Qt.)"""
-    WebKit2 = sys.modules.get("gi.repository.WebKit2")
-    if not WebKit2:
-        return
-    from gi.repository import GLib, Gtk
-
-    def apply():
-        todo = [window.native]
-        while todo:
-            w = todo.pop()
-            if isinstance(w, WebKit2.WebView):
-                w.get_context().set_cache_model(WebKit2.CacheModel.DOCUMENT_VIEWER)
-                break
-            if isinstance(w, Gtk.Container):
-                todo.extend(w.get_children())
-        return False
-    GLib.idle_add(apply)
-
-
-def dark_title_bar(window):
-    """Windows 10/11: dark title bar, to match the launcher."""
-    try:
-        import ctypes
-        hwnd = window.native.Handle.ToInt32()
-        on = ctypes.c_int(1)
-        for attr in (20, 19):  # DWMWA_USE_IMMERSIVE_DARK_MODE (new / older Windows 10)
-            if not ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(on), 4):
-                break
-    except Exception:
-        pass
