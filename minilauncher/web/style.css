@@ -830,3 +830,11 @@ body.calm .world-embers, body.calm .fly { display: none !important; }
 .upd-bar.busy i { width: 35% !important; animation: updBusy 1.1s ease-in-out infinite; }
 @keyframes updBusy { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
 .look-btns { display: flex; gap: 8px; }
+.mu-setup + .mu-setup { margin-top: 8px; border-top: 1px solid #2a2a2a; padding-top: 16px; }
+.mu-setup-head { padding: 10px 8px 0; }
+.mu-setup-note { padding: 0 8px; font-size: 12px; }
+.mu-setup li { margin-bottom: 10px; }
+.mu-setup li .btn { margin: 0 4px; padding: 3px 10px; font-size: 12px; }
+.mu-code { font: 12px ui-monospace, Consolas, monospace; background: #242424; color: #fff; padding: 2px 6px; border-radius: 4px; user-select: all; }
+.mu-cid { display: inline-block; width: 270px; margin: 6px 6px 0 0; padding: 6px 10px; font: 12px ui-monospace, Consolas, monospace; }
+.mu-err { color: #ff7a7a; }

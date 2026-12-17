@@ -34,6 +34,7 @@ from . import installer
 from .discord import DiscordPresence, activity_for, browsing_activity, LOGO
 from .ui import Loop, bridge, messagebox, filedialog, simpledialog
 from .spotify import Spotify, install_bridge, remove_bridge
+from .spotify_api import DASHBOARD
 from .background import remember_instance, forget_instance, start_window, make_tray, song_line
 
 
@@ -82,8 +83,9 @@ class App:
         self.tray_song = None
         bridge.api("spotify_state", self.spotify.snapshot, direct=True)
         bridge.api("spotify_cmd", self.spotify.command, direct=True)
-        bridge.api("spotify_playlists", lambda: self.spotify.request("playlists", timeout=20), direct=True)
-        bridge.api("spotify_search", lambda q: self.spotify.request("search", q, timeout=15), direct=True)
+        bridge.api("spotify_playlists", self.spotify.playlists, direct=True)
+        bridge.api("spotify_search", self.spotify.search, direct=True)
+        bridge.api("spotify_account", self.spotify_account, direct=True)
         bridge.api("spotify_open", lambda: open_uri("spotify:"))
         bridge.api("spotify_link", lambda which: open_uri({
             "download": "https://www.spotify.com/download/", "spicetify": "https://spicetify.app/"}[which]))
@@ -1225,6 +1227,29 @@ class App:
                 except OSError:
                     pass
         self.refresh()
+
+    def spotify_account(self, action, value=None):
+        """Your Spotify account through the Web API (spotify_api.py): the setup buttons in the player."""
+        api = self.spotify.api
+        if action == "dashboard":
+            open_uri(DASHBOARD)
+        elif action == "client_id":
+            api.set_client_id(value)  # (its error message goes to the page)
+        elif action == "sign_out":
+            api.sign_out()
+        elif action == "reset":
+            api.reset()
+        elif action == "sign_in":
+            def run():
+                ok, text = api.sign_in()
+                self.spotify.api_next = 0
+                self.spotify.wake.set()
+                crashlog.log("spotify account: " + ("connected" if ok else "sign-in failed"))
+                (messagebox.showinfo if ok else messagebox.showerror)(APP_NAME, text)
+            threading.Thread(target=run, daemon=True).start()
+        self.spotify.api_next = 0
+        self.spotify.wake.set()
+        return True
 
     # ---------- the music player's setup buttons
     def spotify_setup(self, action):

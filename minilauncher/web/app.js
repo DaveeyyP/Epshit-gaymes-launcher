@@ -459,13 +459,13 @@ const Player = {
   open() {
     $("music").hidden = false;
     this.render();
-    if (this.s && this.s.linked && !this.lists && !this.loading) this.loadPlaylists();
+    if (this.s && this.s.full && !this.lists && !this.loading) this.loadPlaylists();
   },
   close() { $("music").hidden = true; },
   set(s) {
-    if (!s.linked) { this.lists = null; this.results = null; }
-    const linkedNow = !!s.linked && !this.wasLinked;
-    this.wasLinked = !!s.linked;
+    if (!s.full) { this.lists = null; this.results = null; }
+    const linkedNow = !!s.full && !this.wasLinked;
+    this.wasLinked = !!s.full;
     this.s = s;
     this.render();
     if (linkedNow && this.isOpen()) this.loadPlaylists();
@@ -503,7 +503,7 @@ const Player = {
   render() {
     const s = this.s || {};
     const t = s.track;
-    const linked = !!s.linked;
+    const linked = !!s.full;  // (Spicetify or your Spotify account: playlists, search, shuffle, repeat, volume)
     const playIco = s.playing ? ICONS.pause : ICONS.play;
     for (const b of document.querySelectorAll(".mu-b.play")) b.innerHTML = playIco;
     $("musicEq").hidden = !(s.playing && t);
@@ -517,7 +517,7 @@ const Player = {
     }
     if (!this.isOpen()) return this.tick();
     // the player
-    $("muBadge").textContent = linked ? "SPICETIFY" : s.source === "system" ? "BASIC MODE" : "";
+    $("muBadge").textContent = { spicetify: "SPICETIFY", api: "SPOTIFY ACCOUNT", system: "BASIC MODE" }[s.source] || "";
     $("muBadge").className = "mu-badge" + (linked ? " full" : "");
     const acc = s.account;
     $("muAcct").textContent = acc && acc.name ? `${acc.name}${acc.product ? " · " + (acc.product === "premium" ? "Premium" : acc.product === "free" ? "Free" : acc.product) : ""}` : "";
@@ -551,7 +551,7 @@ const Player = {
     const parts = [];
     if (!s.running) {
       parts.push(el("div", "", "Start Spotify and sign in; the player follows it automatically."), this.button("Open Spotify", () => api("spotify_open"), true));
-    } else if (!s.linked && !st.mediaOk) {
+    } else if (!s.full && !st.mediaOk) {
       if (st.os === "linux") parts.push(el("div", "", "To see what's playing, install playerctl (for example: sudo apt install playerctl)."));
       else if (st.canInstallMedia) parts.push(el("div", "", "Windows media support isn't installed for this Python yet."), this.button("Install it", () => api("spotify_setup", "media"), true));
       else parts.push(el("div", "", "Windows' media controls aren't available: " + (st.mediaError || "")));
@@ -567,7 +567,7 @@ const Player = {
     for (const b of document.querySelectorAll(".mu-tab")) b.classList.toggle("on", b.dataset.tab === tab);
     this.renderLibrary();
     if (tab === "search") $("muSearch").focus();
-    else if (!this.lists && this.s && this.s.linked) this.loadPlaylists();
+    else if (!this.lists && this.s && this.s.full) this.loadPlaylists();
   },
   async loadPlaylists() {
     this.loading = true; this.listsError = null;
@@ -608,10 +608,46 @@ const Player = {
     };
     return row;
   },
+  accountCard(s) {
+    const a = s.api || {};
+    const card = el("div", "mu-setup");
+    card.append(el("div", "mu-setup-title", "Your Spotify account"));
+    const say = (t, cls = "") => card.append(el("p", cls, t));
+    const btns = el("div", "mu-setup-btns");
+    say("Spotify's official connection: works with any Spotify app (also the Microsoft Store one). Needs Spotify Premium.");
+    if (!a.clientId) {
+      const ol = el("ol");
+      const step = (...parts) => { const li = el("li"); li.append(...parts); ol.append(li); return li; };
+      step("Open Spotify's developer dashboard and sign in. ", this.button("Open dashboard", () => api("spotify_account", "dashboard")));
+      const uri = el("code", "mu-code", a.redirect || "");
+      step("Create an app (any name). Redirect URI: ", uri, " ",
+           this.button("Copy", () => navigator.clipboard.writeText(a.redirect).then(() => toast("Copied", 1200)).catch(() => {})),
+           el("span", "", " Tick “Web API”, then Save."));
+      const input = el("input", "modal-input mu-cid");
+      input.placeholder = "Client ID (from your app's page)";
+      input.spellcheck = false;
+      const save = this.button("Save", async () => {
+        try { await api("spotify_account", "client_id", input.value); }
+        catch (e) { toast(e.message, 4000); }
+      }, true);
+      input.onkeydown = (e) => { if (e.key === "Enter") save.click(); };
+      step("Copy the app's Client ID here: ", input, save);
+      card.append(ol);
+    } else {
+      if (a.signingIn) say("Waiting for you in the browser… allow the launcher on Spotify's page.");
+      else btns.append(this.button("Sign in with Spotify", () => api("spotify_account", "sign_in"), true));
+      btns.append(this.button("Change Client ID", () => api("spotify_account", "reset")));
+      card.append(btns);
+    }
+    if (a.error) say(a.error, "mu-err");
+    return card;
+  },
   setupCard(s) {
     const st = s.setup || {};
+    const wrap = el("div");
+    const account = this.accountCard(s);
     const card = el("div", "mu-setup");
-    card.append(el("div", "mu-setup-title", "Playlists and search"));
+    card.append(el("div", "mu-setup-title", "Spicetify"));
     const say = (t) => card.append(el("p", "", t));
     const btns = el("div", "mu-setup-btns");
     if (st.spotify === "store") {
@@ -634,16 +670,20 @@ const Player = {
     }
     if (st.linkError) say("The launcher couldn't open its local port (is another copy running?): " + st.linkError);
     card.append(btns);
-    card.append(el("p", "dim", "Play/pause, next, previous and seeking work without this."));
-    return card;
+    // (Microsoft Store Spotify or Windows: the account first; elsewhere Spicetify first: it needs no Premium)
+    const accountFirst = st.spotify === "store" || st.os === "windows";
+    wrap.append(el("div", "mu-setup-title mu-setup-head", "Playlists and search: connect one of these"));
+    wrap.append(...(accountFirst ? [account, card] : [card, account]));
+    wrap.append(el("p", "dim mu-setup-note", "Play/pause, next, previous and seeking work without either."));
+    return wrap;
   },
   renderLibrary() {
     if (!this.isOpen()) return;
     const s = this.s || {};
     const list = $("muList");
-    $("muTabs").hidden = !s.linked;
-    $("muSearch").hidden = !s.linked || this.tab !== "search";
-    if (!s.linked) return list.replaceChildren(this.setupCard(s));
+    $("muTabs").hidden = !s.full;
+    $("muSearch").hidden = !s.full || this.tab !== "search";
+    if (!s.full) return list.replaceChildren(this.setupCard(s));
     const out = [];
     if (this.tab === "playlists") {
       if (this.loading && !this.lists) out.push(el("div", "mu-empty", "Loading your playlists…"));
@@ -667,11 +707,11 @@ const Player = {
         if (!out.length) out.push(el("div", "mu-empty", "Nothing found."));
       }
     }
-    if (s.linked) {
-      const foot = el("div", "mu-foot");
-      foot.append(el("span", "", "Connected through Spicetify"), this.button("Disconnect", () => api("spotify_setup", "disconnect")));
-      out.push(foot);
-    }
+    const foot = el("div", "mu-foot");
+    if (s.linked) foot.append(el("span", "", "Connected through Spicetify"), this.button("Disconnect", () => api("spotify_setup", "disconnect")));
+    else foot.append(el("span", "", `Connected to your Spotify account${s.account && s.account.name ? " (" + s.account.name + ")" : ""}`),
+                     this.button("Sign out", () => api("spotify_account", "sign_out")));
+    out.push(foot);
     list.replaceChildren(...out);
   },
 };

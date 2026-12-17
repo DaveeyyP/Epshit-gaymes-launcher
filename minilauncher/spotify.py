@@ -35,6 +35,7 @@ import psutil
 from . import crashlog
 from .config import DATA_DIR
 from .spicetify_bridge import EXTENSION_NAME, extension_source
+from .spotify_api import ApiError, SpotifyAPI
 from .system import IS_WIN, HOME
 
 LINK_PORT = 47853                          # the WebSocket the Spicetify extension connects to
@@ -464,9 +465,11 @@ class LinuxMedia:
 
 # ======================================================================== the player
 class Spotify:
-    """Combines both ways in; tells the page when something changes (on_change(state))."""
+    """Combines the ways in (Spicetify, your account through the Web API, the system's media controls);
+    tells the page when something changes (on_change(state))."""
 
     LINK_ONLY = {"shuffle", "repeat", "volume", "play", "playlists", "search"}
+    BASIC = {"toggle", "next", "previous", "seek"}
 
     def __init__(self, on_change):
         self.on_change = on_change
@@ -484,6 +487,10 @@ class Spotify:
         self.stop_flag = threading.Event()
         self.wake = threading.Event()
         self.current = self._empty()
+        self.api = SpotifyAPI()      # your Spotify account through the official Web API (spotify_api.py)
+        self.api_state = None
+        self.api_next = 0            # when to ask the API again (every 3 s; sooner after a command)
+        self.api_at = 0              # when api_state was fetched
 
     @staticmethod
     def _empty():
@@ -573,13 +580,37 @@ class Spotify:
                          shuffle=ls.get("shuffle"), repeat=ls.get("repeat"), volume=ls.get("volume"),
                          context=ls.get("context"))
             state["running"] = True
+        elif self.api.connected and self._api_state():
+            a = dict(self.api_state)
+            if a.get("playing"):  # (asked every 3 s: in between, the song keeps playing)
+                a["position"] += int((time.time() - self.api_at) * 1000)
+                if a.get("track") and a["track"].get("duration"):
+                    a["position"] = min(a["position"], a["track"]["duration"])
+            state.update(a, source="api", account=self.api.account())
+            state["running"] = True
         elif self.running and self.media and self.media.ok:
             got = self.media.state()
             if got:
                 state.update(got, source="system")
         state["setup"] = self.setup
         state["linked"] = self.linked
+        state["full"] = self.linked or self.api.connected  # playlists, search, shuffle, repeat, volume
+        state["api"] = self.api.status()
         self._publish(state)
+
+    def _api_state(self):
+        """The API's view of the player, asked every 3 s (None: nothing active, or the API failed)."""
+        if time.time() >= self.api_next:
+            self.api_next = time.time() + 3
+            try:
+                self.api_state = self.api.state()
+                self.api_at = time.time()
+                self.api.error = None
+            except ApiError as e:
+                self.api_state = None
+                if str(e) != "NO_ACTIVE_DEVICE":
+                    self.api.error = str(e)
+        return self.api_state
 
     def _publish(self, state):
         t = now_ms()
@@ -605,14 +636,40 @@ class Spotify:
     def command(self, cmd, arg=None):
         if self.linked:
             self.request(cmd, *([] if arg is None else [arg]))
+        elif self.api.connected:
+            try:
+                self.api.command(cmd, arg, self.current)
+            except ApiError as e:
+                # (e.g. no Premium: the basic buttons still work through the system's media controls)
+                if cmd in self.BASIC and self.media and self.media.ok:
+                    self.media.command(cmd, arg)
+                else:
+                    raise RuntimeError(str(e))
+            self.api_next = time.time() + 0.6  # (Spotify needs a moment before it reports the change)
         elif cmd in self.LINK_ONLY:
-            raise RuntimeError("This needs the Spicetify connection")
+            raise RuntimeError("This needs Spicetify or your Spotify account connected")
         elif self.media and self.media.ok:
             self.media.command(cmd, arg)
         else:
             raise RuntimeError("Spotify isn't reachable")
         self.wake.set()
         return True
+
+    def playlists(self):
+        if self.linked:
+            return self.request("playlists", timeout=20)
+        try:
+            return self.api.playlists()
+        except ApiError as e:
+            raise RuntimeError(str(e))
+
+    def search(self, q):
+        if self.linked:
+            return self.request("search", q, timeout=15)
+        try:
+            return self.api.search(q)
+        except ApiError as e:
+            raise RuntimeError(str(e))
 
     def install_media_support(self):
         """Dev copy only (the exe has it built in): pip-installs the Windows media packages."""
