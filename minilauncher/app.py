@@ -14,6 +14,8 @@ from PIL import Image
 
 from .config import APP_NAME, COVER_DIR
 from . import crashlog
+from . import updater
+from .version import VERSION
 from .utils import fmt_time, fmt_ago, fmt_size, fmt_eta, norm_name
 from .store import Store
 from .epic import scan_epic, epic_cover_urls
@@ -71,6 +73,9 @@ class App:
         for name in ("menu", "setup_defaults", "browse_setup", "browse_folder"):
             bridge.api(name, getattr(self, name), wait=True)
         self.setups = {}                 # game name -> "Setup is running…" while its installer is open
+        self.updating = None             # text while an update downloads
+        self.declined_updates = set()
+        bridge.api("check_update_now", lambda: self.check_update(by_hand=True))
 
     def run(self):
         """Starts everything and opens the window (returns when it's closed)."""
@@ -120,6 +125,7 @@ class App:
         self.load_free_games()
         self.load_steam_playtime()
         self.after(15000, self.load_epic_playtime)
+        self.after(10000, self.check_update)
 
     # ---------- what the page shows
     @staticmethod
@@ -202,7 +208,8 @@ class App:
         bridge.set_state(dict(
             free=free, games=cards, epic=epic, downloads=downloads, downloadSpeed=fmt_size(total_speed) + "/s", status=list(self.library_status.values()), discord=self.discord.status,
             total=fmt_time(sum(g.get("playtime", 0) for g in games)),
-            installedCount=sum(1 for g in games if g.get("installed", True))))
+            installedCount=sum(1 for g in games if g.get("installed", True)),
+            version=VERSION, canUpdate=updater.can_update(), updating=self.updating))
 
     def card_view(self, g, running):
         """What a game's card should show right now."""
@@ -289,6 +296,67 @@ class App:
         """Reads Steam's own playtime records in the background, and again every 10 minutes."""
         threading.Thread(target=lambda: self.inbox.put(("steam_playtime", steam_playtimes())), daemon=True).start()
         self.after(10 * 60 * 1000, self.load_steam_playtime)
+
+    # ---------- updates from GitHub (only installed copies, never the source files)
+    def check_update(self, by_hand=False):
+        """Asks GitHub for a newer release now (and again every 6 hours)."""
+        if not by_hand:
+            self.after(6 * 3600 * 1000, self.check_update)
+        if self.updating or not updater.can_update():
+            if by_hand:
+                bridge.emit("toast", text="This copy runs from its source files, so it doesn't update itself."
+                            if not updater.can_update() else "Already updating…")
+            return
+
+        def work():
+            try:
+                info = updater.check()
+            except Exception as e:
+                crashlog.log(f"update check failed: {e}")
+                info = None
+            self.inbox.put(("update", info, by_hand))
+        threading.Thread(target=work, daemon=True).start()
+
+    def offer_update(self, info, by_hand=False):
+        if not info:
+            if by_hand:
+                bridge.emit("toast", text=f"✓ You have the newest version ({VERSION})")
+            return
+        if info["version"] in self.declined_updates and not by_hand:
+            return
+        if not messagebox.askyesno(APP_NAME, f"Version {info['version']} of {APP_NAME} is out (you have {VERSION}).\n\n"
+                                   "Update now? It downloads in the background, then the launcher restarts. "
+                                   "Your library and settings stay."):
+            self.declined_updates.add(info["version"])  # (asks again next start)
+            return
+        self.updating = f"Downloading update {info['version']}…"
+        bridge.emit("toast", text=f"⬇ Downloading version {info['version']}…")
+        self.refresh()
+
+        def work():
+            try:
+                path, error = updater.download(info), None
+            except Exception as e:
+                path, error = None, str(e)
+            self.inbox.put(("update_ready", info, path, error))
+        threading.Thread(target=work, daemon=True).start()
+
+    def install_update(self, info, path, error):
+        if error:
+            self.updating = None
+            crashlog.log(f"update download failed: {error}")
+            messagebox.showerror(APP_NAME, f"The update couldn't be downloaded:\n{error}")
+            return
+        try:
+            updater.apply(path)
+        except Exception as e:
+            self.updating = None
+            crashlog.error("starting the update")
+            messagebox.showerror(APP_NAME, f"The update couldn't start:\n{e}")
+            return
+        crashlog.log(f"updating to {info['version']}: closing for the installer")
+        bridge.emit("toast", text=f"Installing version {info['version']}… the launcher restarts in a moment")
+        self.after(1500, lambda: bridge.window and bridge.window.destroy())
 
     def load_epic_playtime(self):
         """Reads Epic's own playtime records (through Legendary's sign-in) now and every 30 minutes."""
@@ -457,6 +525,11 @@ class App:
                     changed = True
                 elif msg[0] == "epic_playtime":
                     changed = self.apply_epic_playtime(msg[1]) or changed
+                elif msg[0] == "update":
+                    self.offer_update(*msg[1:])
+                elif msg[0] == "update_ready":
+                    self.install_update(*msg[1:])
+                    changed = True
                 elif msg[0] == "setup_tick":
                     changed = True
                 elif msg[0] == "setup_done":

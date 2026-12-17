@@ -326,6 +326,7 @@ const Look = {
   init() {
     $("lookBtn").onclick = () => this.open();
     $("lookClose").onclick = () => { $("look").hidden = true; };
+    $("updateBtn").onclick = () => { api("check_update_now"); toast("Checking for updates…", 2000); };
     for (const b of document.querySelectorAll(".theme")) b.onclick = () => { Theme.apply(b.dataset.theme); this.mark(); };
     for (const b of document.querySelectorAll(".scene")) b.onclick = () => { Scene.apply(b.dataset.scene); this.mark(); };
     $("fpsMode").onchange = () => {
@@ -335,6 +336,9 @@ const Look = {
   },
   open() {
     $("fpsMode").checked = Calm.enabled();
+    $("versionText").textContent = state.version === "dev" ? "Version: dev (running from the source files)" : `Version ${state.version}`;
+    $("updateBtn").hidden = !state.canUpdate;
+    $("updateBtn").disabled = !!state.updating;
     this.mark();
     $("look").hidden = false;
   },

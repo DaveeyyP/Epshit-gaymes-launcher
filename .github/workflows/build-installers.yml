@@ -20,6 +20,12 @@ jobs:
           python-version: "3.13"
       - name: Install build tools
         run: python -m pip install --upgrade pip pyinstaller pywebview psutil pillow legendary-gl
+      - name: Stamp the version
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart("v")
+          if ("${{ github.ref_type }}" -ne "tag") { $version = "dev" }
+          Set-Content -Path minilauncher\version.py -Value "VERSION = `"$version`"" -Encoding utf8
       - name: Build the program
         run: >
           python -m PyInstaller --noconfirm --clean --windowed --name "Epshit Gaymes Launcher"
@@ -29,7 +35,7 @@ jobs:
         shell: pwsh
         run: |
           $version = "${{ github.ref_name }}".TrimStart("v")
-          if ("${{ github.ref_type }}" -ne "tag") { $version = "0.0.${{ github.run_number }}" }
+          if ("${{ github.ref_type }}" -ne "tag") { $version = "0.0.0" }
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) {
             choco install innosetup -y --no-progress
@@ -47,7 +53,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build the installer
-        run: bash installer/linux/make_installer.sh dist-installer
+        run: |
+          if [ "${{ github.ref_type }}" = tag ]; then export APP_VERSION="${GITHUB_REF_NAME#v}"; fi
+          bash installer/linux/make_installer.sh dist-installer
       - uses: actions/upload-artifact@v4
         with:
           name: linux-installer

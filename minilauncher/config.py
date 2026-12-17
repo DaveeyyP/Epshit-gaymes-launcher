@@ -19,6 +19,9 @@ RIOT_DATA = r"C:\ProgramData\Riot Games"
 SOFTWARE_GENRES = {"51", "52", "53", "55", "56", "57", "58", "59", "60"}  # Steam's software genre ids
 POLL_SECONDS = 5
 
+# Where updates come from: the newest release on this GitHub repository
+GITHUB_REPO = "DaveeyyP/Epshit-gaymes-launcher"
+
 # Card size (cover is 2:3 like Epic/Steam library art); covers are served at 2x this size
 CARD_W = 180
 COVER_H = 270

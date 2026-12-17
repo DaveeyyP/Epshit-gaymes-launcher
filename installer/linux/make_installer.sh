@@ -13,6 +13,8 @@ mkdir -p "$PKG"
 cp -r "$ROOT/launcher.py" "$ROOT/minilauncher" "$PKG/"
 cp "$HERE/install_linux.sh" "$HERE/README_LINUX.txt" "$PKG/"
 find "$PKG" -name __pycache__ -prune -exec rm -rf {} +
+# the version number (from GitHub's build), so installed copies know when there's a newer one
+if [ -n "${APP_VERSION:-}" ]; then printf 'VERSION = "%s"\n' "$APP_VERSION" > "$PKG/minilauncher/version.py"; fi
 tar -czf "$TMP/app.tar.gz" -C "$TMP" epshit-gaymes-launcher
 
 INSTALLER="$OUT/EpshitGaymesLauncher-Linux-Installer.sh"
