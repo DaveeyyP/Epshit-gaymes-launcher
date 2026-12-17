@@ -9,6 +9,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import urllib.request
 
 import psutil
@@ -62,15 +63,52 @@ def start_window(url):
     return subprocess.Popen(cmd, stdin=subprocess.DEVNULL)
 
 
-def make_tray(on_open, on_quit):
-    """Windows: the tray icon (Open on click, Quit in its menu). None where there's no tray."""
+def make_tray(on_open, on_quit, music=None):
+    """Windows: the tray icon. Click: open the launcher. Right-click: the song playing in Spotify with
+    play/pause, next and previous (music: spotify.Spotify), and Quit. None where there's no tray."""
     if not IS_WIN:
         return None
     try:
         import pystray
         from PIL import Image
-        menu = pystray.Menu(pystray.MenuItem("Open " + APP_NAME, lambda icon, item: on_open(), default=True),
-                            pystray.MenuItem("Quit", lambda icon, item: on_quit()))
-        return pystray.Icon("EpshitGaymesLauncher", Image.open(LOGO), APP_NAME, menu)
     except Exception:  # (pystray isn't installed: then closing the window quits, as before)
         return None
+
+    def track():
+        try:
+            return (music.snapshot() or {}).get("track") if music else None
+        except Exception:
+            return None
+
+    def control(cmd):
+        def run():
+            try:
+                music.command(cmd)
+            except Exception:
+                pass
+        return lambda icon, item: threading.Thread(target=run, daemon=True).start()
+
+    playing = lambda: bool(music and music.snapshot().get("playing"))
+    has_song = lambda item: bool(track())
+    Item = pystray.MenuItem
+    menu = pystray.Menu(
+        Item("Open " + APP_NAME, lambda icon, item: on_open(), default=True),
+        pystray.Menu.SEPARATOR,
+        Item(lambda item: song_line(track()), lambda icon, item: on_open(), enabled=False, visible=has_song),
+        Item(lambda item: "⏸  Pause" if playing() else "▶  Play", control("toggle"), visible=has_song),
+        Item("⏭  Next", control("next"), visible=has_song),
+        Item("⏮  Previous", control("previous"), visible=has_song),
+        pystray.Menu.SEPARATOR,
+        Item("Quit", lambda icon, item: on_quit()))
+    try:
+        return pystray.Icon("EpshitGaymesLauncher", Image.open(LOGO), APP_NAME, menu)
+    except Exception:
+        return None
+
+
+def song_line(track, limit=60):
+    """'♫ Song — Artist', short enough for a menu."""
+    if not track:
+        return ""
+    text = "♫  " + (" — ".join(x for x in (track.get("title"), track.get("artist")) if x) if not track.get("isAd") else "Advertisement")
+    return text if len(text) <= limit else text[:limit - 1] + "…"

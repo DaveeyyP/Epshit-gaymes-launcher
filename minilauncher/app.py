@@ -34,7 +34,7 @@ from . import installer
 from .discord import DiscordPresence, activity_for, browsing_activity, LOGO
 from .ui import Loop, bridge, messagebox, filedialog, simpledialog
 from .spotify import Spotify, install_bridge, remove_bridge
-from .background import remember_instance, forget_instance, start_window, make_tray
+from .background import remember_instance, forget_instance, start_window, make_tray, song_line
 
 
 class App:
@@ -78,7 +78,8 @@ class App:
         self.declined_updates = set()
         bridge.api("check_update_now", lambda: self.check_update(by_hand=True))
         # the music player (spotify.py): its news goes to the page as "spotify" events
-        self.spotify = Spotify(lambda st: bridge.emit("spotify", state=st))
+        self.spotify = Spotify(self.music_changed)
+        self.tray_song = None
         bridge.api("spotify_state", self.spotify.snapshot, direct=True)
         bridge.api("spotify_cmd", self.spotify.command, direct=True)
         bridge.api("spotify_playlists", lambda: self.spotify.request("playlists", timeout=20), direct=True)
@@ -112,7 +113,7 @@ class App:
         self.loop.call(self.start)
         self.url = bridge.serve()
         remember_instance(self.url)
-        self.tray = make_tray(self.open_window, lambda: self.loop.call_soon(self.quit))
+        self.tray = make_tray(self.open_window, lambda: self.loop.call_soon(self.quit), self.spotify)
         self.open_window()
         if self.tray:
             try:
@@ -192,6 +193,20 @@ class App:
             except Exception:
                 pass
         self.quit_event.set()
+
+    def music_changed(self, state):
+        """Spotify's news: to the page, and to the tray icon (its menu and hover text show the song)."""
+        bridge.emit("spotify", state=state)
+        t = state.get("track") or {}
+        key = (t.get("title"), t.get("artist"), state.get("playing"))
+        if self.tray and key != self.tray_song:
+            self.tray_song = key
+            try:
+                line = song_line(state.get("track"), 100)
+                self.tray.title = APP_NAME + (f"\n{line}" if line else "")
+                self.tray.update_menu()
+            except Exception:
+                pass
 
     def store_closed(self):
         self.epic_sync(True)  # a game claimed in the store window shows up in the library
