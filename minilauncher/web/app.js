@@ -685,6 +685,12 @@ const Player = {
     $("muSearch").hidden = !s.full || this.tab !== "search";
     if (!s.full) return list.replaceChildren(this.setupCard(s));
     const out = [];
+    if (s.linked && (s.setup || {}).extOld) {  // (the launcher has a newer Spicetify extension)
+      const note = el("div", "mu-update");
+      note.append(el("span", "", "The launcher's part inside Spotify has an update (fixes songs and playlists not showing)."),
+                  this.button("Reconnect", () => api("spotify_setup", "connect"), true));
+      out.push(note);
+    }
     if (this.tab === "playlists") {
       if (this.loading && !this.lists) out.push(el("div", "mu-empty", "Loading your playlists…"));
       else if (this.listsError) out.push(el("div", "mu-empty", `Couldn't load playlists: ${this.listsError}`), this.button("Try again", () => this.loadPlaylists()));

@@ -838,3 +838,5 @@ body.calm .world-embers, body.calm .fly { display: none !important; }
 .mu-code { font: 12px ui-monospace, Consolas, monospace; background: #242424; color: #fff; padding: 2px 6px; border-radius: 4px; user-select: all; }
 .mu-cid { display: inline-block; width: 270px; margin: 6px 6px 0 0; padding: 6px 10px; font: 12px ui-monospace, Consolas, monospace; }
 .mu-err { color: #ff7a7a; }
+.mu-update { display: flex; align-items: center; gap: 12px; margin: 0 4px 12px; padding: 10px 12px; border-radius: 8px; background: rgba(30, 215, 96, .1); color: #d6f5e0; font-size: 12px; }
+.mu-update .btn.primary { background: #1ed760; color: #000; box-shadow: none; flex: none; }

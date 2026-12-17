@@ -34,7 +34,7 @@ import psutil
 
 from . import crashlog
 from .config import DATA_DIR
-from .spicetify_bridge import EXTENSION_NAME, extension_source
+from .spicetify_bridge import EXTENSION_NAME, EXTENSION_VERSION, extension_source
 from .spotify_api import ApiError, SpotifyAPI
 from .system import IS_WIN, HOME
 
@@ -202,6 +202,7 @@ class LinkServer(threading.Thread):
         self.send_lock = threading.Lock()
         self.error = None
         self.sock = None
+        self.version = 0             # the extension's version (an older one: click Reconnect to update it)
 
     def run(self):
         try:
@@ -298,6 +299,7 @@ class LinkServer(threading.Thread):
             if hello.get("type") != "hello" or not secrets.compare_digest(str(hello.get("key", "")), self.key):
                 self._send_raw(conn, 8, b"")
                 return conn.close()
+            self.version = hello.get("version") or 0
             conn.settimeout(None)
             old, self.client = self.client, conn
             if old:
@@ -592,7 +594,7 @@ class Spotify:
             got = self.media.state()
             if got:
                 state.update(got, source="system")
-        state["setup"] = self.setup
+        state["setup"] = dict(self.setup, extOld=self.linked and self.link.version < EXTENSION_VERSION)
         state["linked"] = self.linked
         state["full"] = self.linked or self.api.connected  # playlists, search, shuffle, repeat, volume
         state["api"] = self.api.status()

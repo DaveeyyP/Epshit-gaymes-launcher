@@ -8,7 +8,7 @@ account. Spicetify's APIs aren't a stable public API, so every call is tried car
 """
 
 EXTENSION_NAME = "epshit-launcher.js"
-EXTENSION_VERSION = 1
+EXTENSION_VERSION = 2
 
 EXTENSION_JS = r"""// Epshit Gaymes Launcher <-> Spotify bridge (made by the launcher; it rewrites this file).
 // Sends what is playing to the launcher on this PC and lets it control playback.
@@ -40,12 +40,18 @@ EXTENSION_JS = r"""// Epshit Gaymes Launcher <-> Spotify bridge (made by the lau
     account = { name, product };
   }
 
+  // Spotify's own player state: Spicetify.Player.data can stay empty (e.g. when this loads while a song
+  // already plays), so the song is read from whichever has it
+  const playerState = () => safe(() => Spicetify.Platform.PlayerAPI._state) || safe(() => Spicetify.Platform.PlayerAPI.getState()) || {};
+
   function snapshot() {
-    const d = safe(() => P.data);
-    const it = d && d.item;
+    const d = safe(() => P.data) || {};
+    const ps = playerState();
+    const it = d.item || d.track || ps.item || null;
     const m = (it && it.metadata) || {};
     let track = null;
-    if (it) {
+    if (it && (it.uri || it.name || m.title)) {
+      const dur = safe(() => P.getDuration(), 0) || safe(() => it.duration.milliseconds, 0) || +m.duration || ps.duration || 0;
       track = {
         uri: it.uri || null,
         title: it.name || m.title || "",
@@ -53,18 +59,23 @@ EXTENSION_JS = r"""// Epshit Gaymes Launcher <-> Spotify bridge (made by the lau
         album: (it.album && it.album.name) || m.album_title || "",
         cover: biggest(it.album && it.album.images) || biggest(it.images)
           || img(m.image_xlarge_url || m.image_large_url || m.image_url),
-        duration: safe(() => P.getDuration(), 0),
+        duration: dur,
         isAd: it.type === "ad" || m.is_advertisement === "true",
       };
     }
+    const paused = ps.isPaused !== undefined ? ps.isPaused : null;
+    let position = safe(() => P.getProgress(), 0);
+    if (!position && ps.positionAsOfTimestamp !== undefined) {
+      position = ps.positionAsOfTimestamp + (paused === false && ps.timestamp ? Date.now() - ps.timestamp : 0);
+    }
     return {
       type: "state", account, track,
-      playing: safe(() => P.isPlaying(), false),
-      position: Math.round(safe(() => P.getProgress(), 0)),
+      playing: safe(() => P.isPlaying(), paused === null ? false : !paused),
+      position: Math.round(position || 0),
       shuffle: safe(() => P.getShuffle(), null),
       repeat: safe(() => P.getRepeat(), null),
       volume: safe(() => P.getVolume(), null),
-      context: safe(() => d.context.uri, null) || safe(() => d.context_uri, null),
+      context: safe(() => d.context.uri, null) || safe(() => d.context_uri, null) || safe(() => ps.context.uri, null),
     };
   }
 
@@ -82,21 +93,27 @@ EXTENSION_JS = r"""// Epshit Gaymes Launcher <-> Spotify bridge (made by the lau
   }
 
   async function playlists() {
-    const out = [];
-    const walk = (items) => {
-      for (const x of items || []) {
-        if (x.type === "folder") walk(x.items);
-        else if (x.type === "playlist" && x.uri) out.push({ uri: x.uri, name: x.name, owner: safe(() => x.owner.name, ""), image: biggest(x.images) });
-      }
+    // (where Spotify keeps your playlists differs between versions: every known place is tried)
+    const out = [], seen = new Set();
+    const add = (x) => {
+      const uri = x && (x.uri || x.link);
+      if (typeof uri !== "string" || !uri.startsWith("spotify:playlist:") || seen.has(uri)) return;
+      seen.add(uri);
+      out.push({ uri, name: x.name || "", owner: safe(() => x.owner.name || x.owner.displayName, "") || "",
+                 image: biggest(x.images) || img(x.picture) || img(safe(() => x.image.url)) });
     };
-    try {
-      const r = await Spicetify.Platform.RootlistAPI.getContents({ limit: 1000 });
-      walk(r.items);
-    } catch (e) {
-      const r = await Spicetify.CosmosAsync.get("sp://core-playlist/v1/rootlist", {
+    const walk = (items) => { for (const x of items || []) { add(x); if (x && Array.isArray(x.items)) walk(x.items); } };
+    const tries = [
+      () => Spicetify.Platform.RootlistAPI.getContents({ limit: 1000 }),
+      () => Spicetify.Platform.RootlistAPI.getContents(),
+      () => Spicetify.Platform.LibraryAPI.getContents({ filters: ["Playlists"], limit: 1000, offset: 0 }),
+      () => Spicetify.CosmosAsync.get("sp://core-playlist/v1/rootlist", {
         policy: { folder: { rows: true, link: true }, playlist: { name: true, link: true, picture: true, owner: { name: true } } },
-      });
-      for (const x of r.rows || []) if (x.type === "playlist") out.push({ uri: x.link, name: x.name, owner: safe(() => x.owner.name, ""), image: img(x.picture) });
+      }),
+    ];
+    for (const attempt of tries) {
+      try { const r = await attempt(); walk(r && (r.items || r.rows)); } catch (e) {}
+      if (out.length) break;
     }
     return out;
   }

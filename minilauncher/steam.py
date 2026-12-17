@@ -10,6 +10,8 @@ import urllib.parse
 
 import psutil
 
+from . import crashlog
+
 from .config import SOFTWARE_GENRES, STEAM_APPS_CACHE
 from .utils import norm_name, http_get
 
@@ -105,7 +107,28 @@ def scan_steam():
     return games
 
 
-STATE_LINE = re.compile(r"AppID (\d+) App update changed : (.*)")
+# e.g. "AppID 570 App update changed : Running Update,Downloading," or "AppID 570 state changed : Fully
+# Installed,Update Running," (the wording varies between Steam versions and systems)
+STATE_LINE = re.compile(r"AppID (\d+) (?:App )?(?:update|state) changed\s*:\s*(.*)", re.I)
+
+
+def download_active(steam_path, appid, within=20):
+    """Did Steam write into its download folder for this game in the last `within` seconds? (A sign that
+    the download runs, independent of the log.) Looks at up to 3000 files."""
+    folder = os.path.join(steam_path, "steamapps", "downloading", str(appid))
+    newest, seen = 0.0, 0
+    for root, dirs, files in os.walk(folder):
+        for name in files:
+            try:
+                newest = max(newest, os.path.getmtime(os.path.join(root, name)))
+            except OSError:
+                pass
+            seen += 1
+            if seen >= 3000:
+                break
+        if seen >= 3000:
+            break
+    return newest and time.time() - newest < within
 
 
 def steam_live_states(steam_path):
@@ -142,6 +165,7 @@ class SteamProgress(threading.Thread):
         super().__init__(daemon=True)
         self.progress = {}  # appid -> dict(phase, percent or None, done, total, speed, running, first_install)
         self.est = {}       # appid -> (Steam's saved bytes, network counter then, file mtime)
+        self.told_no_log = False
 
     @staticmethod
     def read(path):
@@ -170,6 +194,9 @@ class SteamProgress(threading.Thread):
                 except Exception:
                     steam_path = None
             states = steam_live_states(steam_path) if steam_path else None
+            if states is None and steam_path and not self.told_no_log:
+                self.told_no_log = True
+                crashlog.log(f"steam: no content_log.txt in {steam_path}/logs (download state from files only)")
             # download speed of this PC, smoothed so the number doesn't jump around
             net, now = psutil.net_io_counters().bytes_recv, time.monotonic()
             raw = max(0, net - last_net) / max(0.001, now - last_t)
@@ -185,11 +212,14 @@ class SteamProgress(threading.Thread):
                 if flags == 4 or (to_dl == 0 and to_stage == 0):
                     self.est.pop(appid, None)
                     continue  # fully installed, nothing pending
+                running = False
                 if states is not None and appid in states:
-                    state = states[appid]
-                    running = "Stopping" not in state and ("Downloading" in state or "Running Update" in state)
-                else:
-                    running = bool(flags & 256)  # 256 = update running (Steam rarely writes this)
+                    state = states[appid].lower()
+                    running = "stopping" not in state and "suspended" not in state and any(
+                        w in state for w in ("downloading", "running update", "update running", "staging"))
+                running = running or bool(flags & 256)  # 256 = update running (Steam rarely writes this)
+                if not running and steam_path:
+                    running = bool(download_active(steam_path, appid))
 
                 if running and to_dl and dl < to_dl:
                     base, net0, seen = self.est.get(appid, (None, None, None))
