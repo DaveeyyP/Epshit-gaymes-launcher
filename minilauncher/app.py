@@ -93,7 +93,7 @@ class App:
         self.win_proc = None
         self.win_lock = threading.Lock()
         self.win_crashes = []            # when the window process died (it's reopened, a few times)
-        self.auto_closed = False         # closed because a game started: it opens again when the game ends
+        self.auto_closed = False         # closed while a game ran (no tray): it opens again when the game ends
         self.quitting = False
         self.quit_event = threading.Event()
         self.tray = None                 # Windows' tray icon (background.py)
@@ -102,6 +102,7 @@ class App:
         bridge.api("show_window", self.open_window)  # (the launcher was started again)
         bridge.api("quit_app", self.quit)
         bridge.api("store_closed", self.store_closed)
+        bridge.api("window_memory", lambda level: bridge.window_call("memory", wait=False, level=level))
 
     def run(self):
         """Starts everything and opens the window. Returns when the launcher quits (from the tray, or by
@@ -678,13 +679,8 @@ class App:
             crashlog.log(f"game started: {(self.store.get(gid) or {}).get('name', gid)}")
         for gid in self.prev_running - running:
             crashlog.log(f"game closed: {(self.store.get(gid) or {}).get('name', gid)}")
-        # while you play, the window closes (its web engine uses hundreds of MB) and opens again when every
-        # game has closed. Opened in between (to start another game), it closes again when that one starts.
-        if running - self.prev_running and self.win_proc and bridge.page_settings.get("ml-autoclose") != "off":
-            self.auto_closed = True
-            bridge.window_call("close", wait=False)
-            crashlog.log("window closed while playing (frees its memory)")
-        elif not running and self.prev_running and self.auto_closed:
+        # closed during a game (no tray): the window comes back when the last game closes
+        if not running and self.prev_running and self.auto_closed:
             self.open_window(reopen=True)
         for gid in self.prev_running - running:
             g = self.store.get(gid)

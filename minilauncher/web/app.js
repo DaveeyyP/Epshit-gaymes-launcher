@@ -301,6 +301,7 @@ const Idle = {
 };
 function syncLoops() {  // looping animations: paused while idle or while a game runs
   const rest = Idle.on || Calm.on;
+  Slim.update();
   for (const a of document.getAnimations()) {
     if (a.effect?.getTiming?.().iterations !== Infinity) continue;
     if (rest) a.pause(); else if (a.playState === "paused") a.play();
@@ -314,6 +315,28 @@ addEventListener("blur", () => Idle.update());
 addEventListener("focus", () => Idle.update());
 document.addEventListener("visibilitychange", () => Idle.update());
 setInterval(() => { Idle.update(); if (Idle.on || Calm.on) syncLoops(); }, 5000);  // also catches newly started loops
+
+// The window slims down while you're away from it: in a game (a game runs and the launcher isn't in
+// front), or minimized for 20 seconds. Windows: WebView2 drops to its low-memory level (frees caches
+// and graphics memory). Linux (Qt): a minimized window's page sleeps (its renderer process ends, about
+// 250 MB) and loads again, without the intro, when you bring the window back.
+const Slim = {
+  on: false,
+  wanted: false,
+  update() {
+    const away = document.hidden || !document.hasFocus();
+    const want = away && (Calm.playing || document.hidden);
+    if (want === this.wanted) return;  // (called often: only a change starts or stops the wait)
+    this.wanted = want;
+    clearTimeout(this.timer);
+    if (!want) return this.on && this.set(false);
+    this.timer = setTimeout(() => this.set(true), Calm.playing ? 0 : 20000);
+  },
+  set(on) {
+    this.on = on;
+    api("window_memory", on ? "low" : "normal").catch(() => {});
+  },
+};
 
 // ---------------------------------------------------------------- FPS-friendly mode
 const Calm = {
@@ -348,7 +371,6 @@ const Look = {
       Scene.apply(Lite.on() ? "none" : Prefs.getItem("ml-scene") || "synthwave", false);
       this.mark();
     };
-    $("autoClose").onchange = () => Prefs.setItem("ml-autoclose", $("autoClose").checked ? "on" : "off");
     $("trayMode").onchange = () => Prefs.setItem("ml-tray", $("trayMode").checked ? "on" : "off");
     $("quitBtn").onclick = () => api("quit_app");
     $("fpsMode").onchange = () => {
@@ -359,7 +381,6 @@ const Look = {
   open() {
     $("fpsMode").checked = Calm.enabled();
     $("liteMode").checked = Lite.on();
-    $("autoClose").checked = Prefs.getItem("ml-autoclose") !== "off";
     $("trayMode").checked = Prefs.getItem("ml-tray") !== "off";
     $("trayRow").hidden = !state.tray;
     $("versionText").textContent = state.version === "dev" ? "Version: dev (running from the source files)" : `Version ${state.version}`;
@@ -2011,6 +2032,8 @@ function setup() {
     $("intro").remove();
     document.body.classList.remove("intro-on");
   } else playIntro();
+  // (if this page is reloaded, e.g. woken from sleep, it skips the intro too)
+  if (!new URLSearchParams(location.search).has("reopen")) history.replaceState(null, "", location.search + "&reopen=1");
   Pet.init();
   Fly.init();
   buildChips();

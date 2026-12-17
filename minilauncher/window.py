@@ -109,6 +109,8 @@ def run(url):
                 result = file_dialog(**args)
             elif kind == "store":
                 result = open_store(args["url"])
+            elif kind == "memory":
+                result = memory_level(window, args.get("level"))
             else:
                 result = None
         except Exception:
@@ -146,6 +148,61 @@ def run(url):
         window.events.shown += lambda: light_webkit(window)
         webview.start(private_mode=False, icon=os.path.join(WEB_DIR, "logo.png"))
     return 0
+
+
+_qt_sleeper = None
+
+
+def qt_sleep(window, low):
+    """Linux, Qt: a page that isn't visible (minimized window) is put to sleep ("discarded": its whole
+    renderer process ends); it loads again when the window comes back. Done on Qt's own thread."""
+    global _qt_sleeper
+    from qtpy import QtCore
+    from qtpy.QtWidgets import QApplication
+    from qtpy.QtWebEngineCore import QWebEnginePage
+    if _qt_sleeper is None:
+        class Sleeper(QtCore.QObject):
+            wanted = QtCore.Signal(bool)
+
+            @QtCore.Slot(bool)
+            def apply(self, low):
+                page = window.native.webview.page()
+                states = QWebEnginePage.LifecycleState
+                if low:
+                    page.setLifecycleState(states.Discarded)
+                elif page.lifecycleState() != states.Active:
+                    page.setLifecycleState(states.Active)
+        _qt_sleeper = Sleeper()
+        _qt_sleeper.moveToThread(QApplication.instance().thread())
+        _qt_sleeper.wanted.connect(_qt_sleeper.apply, QtCore.Qt.ConnectionType.QueuedConnection)
+    _qt_sleeper.wanted.emit(low)
+
+
+def memory_level(window, level):
+    """Windows: WebView2's memory target. "low" while you're in a game: it frees its caches and graphics
+    memory (made for apps in the background); "normal" when you come back."""
+    if not IS_WIN:
+        try:
+            qt_sleep(window, level == "low")
+            return True
+        except Exception:
+            crashlog.error("Qt page sleep")
+            return False
+    try:
+        from System import Action
+        view = window.native.browser.webview
+
+        def apply():
+            core = view.CoreWebView2
+            if core is None:
+                return
+            from Microsoft.Web.WebView2.Core import CoreWebView2MemoryUsageTargetLevel as Level
+            core.MemoryUsageTargetLevel = Level.Low if level == "low" else Level.Normal
+        view.Invoke(Action(apply))  # (only from the window's own thread)
+        return True
+    except Exception:
+        crashlog.error("WebView2 memory level")
+        return False
 
 
 def window_icon(window):
