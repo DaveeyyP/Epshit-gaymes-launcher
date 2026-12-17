@@ -43,7 +43,6 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
-; after a quiet update started by the launcher itself: start it again
-Filename: "{app}\{#AppExe}"; Flags: nowait; Check: WizardSilent
+; (after a quiet update, the launcher's update window opens the new version itself)
 
 ; Your library, playtime and settings live in %APPDATA%\MiniLauncher: uninstalling keeps them.

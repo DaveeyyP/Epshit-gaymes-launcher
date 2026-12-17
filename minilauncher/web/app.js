@@ -52,6 +52,7 @@ async function pump() {  // waits for news from Python: the library's state, dia
         if (e.kind === "dialog") queueDialog(e);
         else if (e.kind === "toast") toast(e.text, 3500);
         else if (e.kind === "spotify") Player.set(e.state);
+        else if (e.kind === "update") UpdateScreen.show(e.info);
       }
       if (d.closing) return;
     } catch (err) {
@@ -96,6 +97,7 @@ function buildChips() {
 }
 
 function setState(s) {
+  if (s.updating !== undefined && $("upd").hidden === !!s.updating) UpdateScreen.show(s.updating);  // (after a page reload)
   state = s;
   render();
 }
@@ -632,6 +634,20 @@ const Player = {
       out.push(foot);
     }
     list.replaceChildren(...out);
+  },
+};
+
+// ---------------------------------------------------------------- the update screen (see app.py set_update)
+const UpdateScreen = {
+  show(u) {
+    $("upd").hidden = !u;
+    if (!u) return;
+    $("updTitle").textContent = `Updating to version ${u.version}`;
+    const installing = u.stage === "install";
+    $("updBar").classList.toggle("busy", installing);
+    $("updFill").style.width = installing ? "" : `${Math.round((u.progress || 0) * 100)}%`;
+    $("updSub").textContent = installing ? "Installing… the launcher opens again when it's done."
+                                         : `Downloading… ${Math.round((u.progress || 0) * 100)}%`;
   },
 };
 
@@ -1579,6 +1595,7 @@ function setupShow() {
 
 // ---------------------------------------------------------------- keys, buttons, start
 function keys(e) {
+  if (!$("upd").hidden) return;  // (an update is running)
   if (!$("menu").hidden && e.key === "Escape") return closeMenu();
   if (e.key === "Escape" && !$("storePick").hidden) return ($("storePick").hidden = true);
   if (!$("look").hidden) { if (e.key === "Escape") $("look").hidden = true; return; }

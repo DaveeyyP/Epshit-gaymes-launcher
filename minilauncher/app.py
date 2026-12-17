@@ -75,7 +75,7 @@ class App:
         for name in ("menu", "setup_defaults", "browse_setup", "browse_folder"):
             bridge.api(name, getattr(self, name), wait=True)
         self.setups = {}                 # game name -> "Setup is running…" while its installer is open
-        self.updating = None             # text while an update downloads
+        self.updating = None             # while updating: {version, stage: download/install, progress}
         self.declined_updates = set()
         bridge.api("check_update_now", lambda: self.check_update(by_hand=True))
         # the music player (spotify.py): its news goes to the page as "spotify" events
@@ -341,37 +341,46 @@ class App:
         if info["version"] in self.declined_updates and not by_hand:
             return
         if not messagebox.askyesno(APP_NAME, f"Version {info['version']} of {APP_NAME} is out (you have {VERSION}).\n\n"
-                                   "Update now? It downloads in the background, then the launcher restarts. "
+                                   "Update now? The launcher downloads and installs it, then opens again. "
                                    "Your library and settings stay."):
             self.declined_updates.add(info["version"])  # (asks again next start)
             return
-        self.updating = f"Downloading update {info['version']}…"
-        bridge.emit("toast", text=f"⬇ Downloading version {info['version']}…")
-        self.refresh()
+        self.set_update(version=info["version"], stage="download", progress=0)
+        shown = [0]
+
+        def progress(p):  # (from the download thread; the page's update screen shows it)
+            if p - shown[0] >= 0.01:
+                shown[0] = p
+                self.set_update(version=info["version"], stage="download", progress=round(p, 3))
 
         def work():
             try:
-                path, error = updater.download(info), None
+                path, error = updater.download(info, progress), None
             except Exception as e:
                 path, error = None, str(e)
             self.inbox.put(("update_ready", info, path, error))
         threading.Thread(target=work, daemon=True).start()
 
+    def set_update(self, **u):
+        """The update screen on the page: shown while u is set, hidden with set_update()."""
+        self.updating = u or None
+        bridge.emit("update", info=self.updating)
+
     def install_update(self, info, path, error):
         if error:
-            self.updating = None
+            self.set_update()
             crashlog.log(f"update download failed: {error}")
             messagebox.showerror(APP_NAME, f"The update couldn't be downloaded:\n{error}")
             return
-        try:
-            updater.apply(path)
+        try:  # the installer runs once the launcher has closed; its own little window shows it
+            updater.apply(path, info["version"])
         except Exception as e:
-            self.updating = None
+            self.set_update()
             crashlog.error("starting the update")
             messagebox.showerror(APP_NAME, f"The update couldn't start:\n{e}")
             return
         crashlog.log(f"updating to {info['version']}: closing for the installer")
-        bridge.emit("toast", text=f"Installing version {info['version']}… the launcher restarts in a moment")
+        self.set_update(version=info["version"], stage="install")
         self.after(1500, lambda: bridge.window and bridge.window.destroy())
 
     def load_epic_playtime(self):
