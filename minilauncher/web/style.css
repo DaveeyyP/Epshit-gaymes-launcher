@@ -632,7 +632,9 @@ html[data-theme="vapor"] { --a: 236, 72, 153; --c: 45, 212, 191; --p: 167, 139, 
 .theme small { font-size: 11px; color: var(--muted); }
 
 /* FPS-friendly mode: while a game runs, everything stands still (no repainting = almost no GPU) */
-body.calm *, body.calm *::before, body.calm *::after { animation-play-state: paused !important; transition: none !important; }
+/* (looping animations are paused by syncLoops() in app.js. Pausing *every* animation here froze one-time
+   ones at their first frame: in WebKit, cards re-sorted during a game and dialogs stayed invisible.) */
+body.calm *, body.calm *::before, body.calm *::after { transition: none !important; }
 body.calm .world-embers, body.calm .fly { display: none !important; }
 
 /* ---------------- menu + dialogs */

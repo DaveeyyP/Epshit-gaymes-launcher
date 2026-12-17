@@ -143,13 +143,14 @@ function render(animate) {
     shownIds = ids;
     const els = shown.map((g, i) => {
       const c = card(g.id);
-      c.el.classList.toggle("anim", i < 30);  // only the first cards slide in
+      c.el.classList.toggle("anim", i < 30 && !Calm.on);  // only the first cards slide in (not during a game)
       c.el.style.setProperty("--d", `${i * (firstRender ? 22 : 12)}ms`);
       return c.el;
     });
     $("grid").replaceChildren(...els);
     firstRender = false;
   }
+  if (Calm.on || Idle.on) syncLoops();  // (new cards' looping effects rest right away too)
   const alive = new Set(games.map((g) => g.id));
   for (const [id, c] of cards) if (!alive.has(id)) { Covers.watch.unobserve(c.el); cards.delete(id); }
   const empty = !shown.length;
