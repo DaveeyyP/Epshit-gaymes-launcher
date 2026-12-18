@@ -516,7 +516,9 @@ class Spotify:
         self.wake.set()
 
     def _link_message(self, msg):
-        if msg.get("type") == "state":
+        if msg.get("type") == "log":  # (what the extension found, for errors.log)
+            crashlog.log("spicetify " + str(msg.get("text", ""))[:500])
+        elif msg.get("type") == "state":
             self.link_state = msg
             self.wake.set()
         elif "id" in msg and msg["id"] in self.pending:
@@ -661,7 +663,7 @@ class Spotify:
         if self.linked:
             return self.request("playlists", timeout=20)
         try:
-            return self.api.playlists()
+            return self.api.library()
         except ApiError as e:
             raise RuntimeError(str(e))
 

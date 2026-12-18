@@ -147,7 +147,9 @@ def run(url):
     else:  # Linux: GTK (WebKit) or Qt (QtWebEngine), whichever is installed; the logo as the window icon
         window.events.shown += lambda: light_webkit(window)
         webview.start(private_mode=False, icon=os.path.join(WEB_DIR, "logo.png"))
-    return 0
+    # (a windowed .exe has no console: Python's exit would fail flushing it and report code 120, which
+    # the launcher would take for a crash, so: a plain exit)
+    os._exit(0)
 
 
 _qt_sleeper = None

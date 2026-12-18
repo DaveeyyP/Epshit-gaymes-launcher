@@ -591,11 +591,11 @@ const Player = {
     this.loading = false;
     this.renderLibrary();
   },
-  item(x, sub, round) {
+  item(x, sub, round, liked) {
     const row = el("button", "mu-item" + (this.s && this.s.context === x.uri ? " on" : ""));
-    const img = el("span", "mu-art" + (round ? " round" : ""));
+    const img = el("span", "mu-art" + (round ? " round" : "") + (liked ? " liked" : ""));
     if (x.image) img.style.backgroundImage = `url("${x.image.replace(/"/g, "")}")`;
-    else img.textContent = "♫";
+    else img.textContent = liked ? "♥" : "♫";
     const txt = el("span", "mu-txt");
     txt.append(el("b", "", x.name || ""), el("span", "", sub || ""));
     row.append(img, txt);
@@ -692,10 +692,14 @@ const Player = {
       out.push(note);
     }
     if (this.tab === "playlists") {
-      if (this.loading && !this.lists) out.push(el("div", "mu-empty", "Loading your playlists…"));
-      else if (this.listsError) out.push(el("div", "mu-empty", `Couldn't load playlists: ${this.listsError}`), this.button("Try again", () => this.loadPlaylists()));
-      else if (this.lists && !this.lists.length) out.push(el("div", "mu-empty", "No playlists in your library yet."));
-      else for (const p of this.lists || []) out.push(this.item(p, p.owner ? `by ${p.owner}` : "Playlist"));
+      if (this.loading && !this.lists) out.push(el("div", "mu-empty", "Loading your library…"));
+      else if (this.listsError) out.push(el("div", "mu-empty", `Couldn't load your library: ${this.listsError}`), this.button("Try again", () => this.loadPlaylists()));
+      else if (this.lists && !this.lists.length) out.push(el("div", "mu-empty", "Nothing in your library yet."));
+      else for (const p of this.lists || []) {
+        const sub = p.kind === "liked" ? (p.owner || "Your liked songs") : p.kind === "album" ? `Album · ${p.owner}`
+                  : p.owner ? `Playlist · ${p.owner}` : "Playlist";
+        out.push(this.item(p, sub, false, p.kind === "liked"));
+      }
     } else {
       const r = this.results;
       if (this.loading) out.push(el("div", "mu-empty", "Searching…"));

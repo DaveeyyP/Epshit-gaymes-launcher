@@ -840,3 +840,4 @@ body.calm .world-embers, body.calm .fly { display: none !important; }
 .mu-err { color: #ff7a7a; }
 .mu-update { display: flex; align-items: center; gap: 12px; margin: 0 4px 12px; padding: 10px 12px; border-radius: 8px; background: rgba(30, 215, 96, .1); color: #d6f5e0; font-size: 12px; }
 .mu-update .btn.primary { background: #1ed760; color: #000; box-shadow: none; flex: none; }
+.mu-art.liked { background: linear-gradient(135deg, #450af5, #c4efd9); color: #fff; font-size: 20px; }

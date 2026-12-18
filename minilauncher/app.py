@@ -155,7 +155,8 @@ class App:
             bridge.window_gone()
         if self.quitting or self.auto_closed:
             return
-        if proc.returncode not in (0, None):  # it died (not closed by you): open it again, a few times
+        if proc.returncode not in (0, None, 120):  # it died (not closed by you): open it again, a few times
+            # (120: Python couldn't flush a console that a windowed .exe doesn't have: a normal close)
             crashlog.log(f"window process ended unexpectedly (code {proc.returncode})")
             now = time.time()
             self.win_crashes = [t for t in self.win_crashes if now - t < 120] + [now]

@@ -8,7 +8,7 @@ account. Spicetify's APIs aren't a stable public API, so every call is tried car
 """
 
 EXTENSION_NAME = "epshit-launcher.js"
-EXTENSION_VERSION = 2
+EXTENSION_VERSION = 3
 
 EXTENSION_JS = r"""// Epshit Gaymes Launcher <-> Spotify bridge (made by the launcher; it rewrites this file).
 // Sends what is playing to the launcher on this PC and lets it control playback.
@@ -93,28 +93,44 @@ EXTENSION_JS = r"""// Epshit Gaymes Launcher <-> Spotify bridge (made by the lau
   }
 
   async function playlists() {
-    // (where Spotify keeps your playlists differs between versions: every known place is tried)
-    const out = [], seen = new Set();
-    const add = (x) => {
+    // your library: Liked Songs, playlists and saved albums. (Where Spotify keeps them differs between
+    // versions: every known place is tried, and what each gave is reported to the launcher's log.)
+    const out = [], seen = new Set(), notes = [];
+    const add = (x, kindHint) => {
       const uri = x && (x.uri || x.link);
-      if (typeof uri !== "string" || !uri.startsWith("spotify:playlist:") || seen.has(uri)) return;
+      if (typeof uri !== "string" || seen.has(uri)) return;
+      const kind = uri.startsWith("spotify:playlist:") ? "playlist" : uri.startsWith("spotify:album:") ? "album" : null;
+      if (!kind) return;
       seen.add(uri);
-      out.push({ uri, name: x.name || "", owner: safe(() => x.owner.name || x.owner.displayName, "") || "",
+      out.push({ uri, kind, name: x.name || "",
+                 owner: kind === "album" ? (safe(() => x.artists.map((a) => a.name).join(", "), "") || "")
+                                         : (safe(() => x.owner.name || x.owner.displayName, "") || ""),
                  image: biggest(x.images) || img(x.picture) || img(safe(() => x.image.url)) });
     };
     const walk = (items) => { for (const x of items || []) { add(x); if (x && Array.isArray(x.items)) walk(x.items); } };
-    const tries = [
-      () => Spicetify.Platform.RootlistAPI.getContents({ limit: 1000 }),
-      () => Spicetify.Platform.RootlistAPI.getContents(),
-      () => Spicetify.Platform.LibraryAPI.getContents({ filters: ["Playlists"], limit: 1000, offset: 0 }),
-      () => Spicetify.CosmosAsync.get("sp://core-playlist/v1/rootlist", {
+    const tries = {
+      rootlist: () => Spicetify.Platform.RootlistAPI.getContents({ limit: 1000 }),
+      rootlist2: () => Spicetify.Platform.RootlistAPI.getContents(),
+      library: () => Spicetify.Platform.LibraryAPI.getContents({ limit: 1000, offset: 0 }),
+      libraryPlaylists: () => Spicetify.Platform.LibraryAPI.getContents({ filters: ["Playlists"], limit: 1000, offset: 0 }),
+      cosmos: () => Spicetify.CosmosAsync.get("sp://core-playlist/v1/rootlist", {
         policy: { folder: { rows: true, link: true }, playlist: { name: true, link: true, picture: true, owner: { name: true } } },
       }),
-    ];
-    for (const attempt of tries) {
-      try { const r = await attempt(); walk(r && (r.items || r.rows)); } catch (e) {}
-      if (out.length) break;
+    };
+    for (const [name, attempt] of Object.entries(tries)) {
+      const before = out.length;
+      try {
+        const r = await attempt();
+        const items = r && (r.items || r.rows);
+        walk(items);
+        notes.push(`${name}: ${Array.isArray(items) ? items.length : "no list"} -> +${out.length - before}`);
+      } catch (e) { notes.push(`${name}: ${String((e && e.message) || e).slice(0, 60)}`); }
     }
+    let user = null;
+    try { user = await Spicetify.Platform.UserAPI.getUser(); } catch (e) {}
+    const name = user && (user.username || user.id);
+    if (name) out.unshift({ uri: `spotify:user:${name}:collection`, kind: "liked", name: "Liked Songs", owner: "", image: null });
+    send({ type: "log", text: "library: " + notes.join(", ") });
     return out;
   }
 

@@ -22,6 +22,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from . import crashlog
 from .config import DATA_DIR
 from .system import open_uri
 
@@ -320,24 +321,58 @@ class SpotifyAPI:
             kind = uri.split(":")[1] if uri.count(":") >= 2 else ""
             if kind == "track":
                 body = {"uris": [uri]}
-            elif kind in ("album", "artist", "playlist", "show"):
+            elif kind in ("album", "artist", "playlist", "show", "user"):  # (user: Liked Songs)
                 body = {"context_uri": uri}
             else:
                 raise ApiError("bad uri")
             return self._player("PUT", "/me/player/play", body)
         raise ApiError("unknown command")
 
-    def playlists(self):
-        out, url_query = [], {"limit": 50, "offset": 0}
-        for _ in range(10):  # (up to 500)
-            page = self.get("/me/playlists", **url_query) or {}
-            for p in page.get("items") or []:
-                if p and p.get("uri"):
-                    out.append({"uri": p["uri"], "name": p.get("name") or "", "image": _biggest(p.get("images")),
-                                "owner": (p.get("owner") or {}).get("display_name") or ""})
+    def _pages(self, path, limit=50, pages=10):
+        """Every item of a paged list (up to limit * pages)."""
+        out, offset = [], 0
+        for _ in range(pages):
+            page = self.get(path, limit=limit, offset=offset) or {}
+            out += [x for x in page.get("items") or [] if x]
             if not page.get("next"):
                 break
-            url_query["offset"] += 50
+            offset += limit
+        return out
+
+    def library(self):
+        """Your library: Liked Songs, your playlists (yours and followed ones) and saved albums."""
+        out, notes = [], []
+        try:
+            liked = self.get("/me/tracks", limit=1) or {}
+            if not self.user:
+                self.user = self.get("/me") or {}
+            if self.user.get("id"):
+                out.append({"uri": f"spotify:user:{self.user['id']}:collection", "name": "Liked Songs", "kind": "liked",
+                            "owner": f"{liked.get('total', 0)} songs", "image": None})
+        except ApiError as e:
+            notes.append(f"liked songs: {e}")
+        try:
+            lists = self._pages("/me/playlists")
+            notes.append(f"{len(lists)} playlists")
+            for p in lists:
+                if p.get("uri"):
+                    out.append({"uri": p["uri"], "name": p.get("name") or "", "image": _biggest(p.get("images")),
+                                "kind": "playlist", "owner": (p.get("owner") or {}).get("display_name") or ""})
+        except ApiError as e:
+            notes.append(f"playlists: {e}")
+        try:
+            albums = self._pages("/me/albums", pages=4)
+            notes.append(f"{len(albums)} albums")
+            for x in albums:
+                a = x.get("album") or {}
+                if a.get("uri"):
+                    out.append({"uri": a["uri"], "name": a.get("name") or "", "image": _biggest(a.get("images")),
+                                "kind": "album", "owner": ", ".join(r.get("name", "") for r in a.get("artists") or [])})
+        except ApiError as e:
+            notes.append(f"albums: {e}")
+        crashlog.log("spotify api library: " + ", ".join(notes))
+        if not out and any(":" in n for n in notes):
+            raise ApiError("Spotify didn't send your library: " + "; ".join(n for n in notes if ":" in n))
         return out
 
     def search(self, q):
