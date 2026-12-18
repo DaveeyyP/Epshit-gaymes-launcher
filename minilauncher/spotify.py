@@ -558,7 +558,7 @@ class Spotify:
         self.wake = threading.Event()
         self.current = self._empty()
         self.api = SpotifyAPI()      # your Spotify account through the official Web API (spotify_api.py)
-        self.player = BuiltinPlayer(self._player_changed)  # plays without the Spotify app (builtin_player.py)
+        self.player = BuiltinPlayer(self._player_changed, self._player_blocked)  # plays without the Spotify app (builtin_player.py)
         self.api.wake_device = self.wake_device
         self.api.prefer_device = PLAYER_NAME if self.player.enabled else None
         self.api_state = None
@@ -583,6 +583,20 @@ class Spotify:
     # ---- something to play on, when nothing is open
     def _player_changed(self):
         self.api.prefer_device = PLAYER_NAME if self.player.enabled else None
+        self.api_next = 0
+        self.wake.set()
+
+    def _player_blocked(self):
+        """Spotify refused the built-in player's songs: carry on in the Spotify app, started minimized."""
+        self.api.prefer_device = None
+        started = start_hidden()
+        try:
+            device = self.api.find_device(seconds=25 if started else 3)
+            if device:
+                self.api.transfer(device["id"], play=True)
+                crashlog.log("spotify: moved the music to the Spotify app")
+        except ApiError as e:
+            crashlog.log(f"spotify: couldn't move the music to the Spotify app: {e}")
         self.api_next = 0
         self.wake.set()
 

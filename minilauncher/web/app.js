@@ -598,6 +598,9 @@ const Player = {
   },
   close() { $("music").hidden = true; },
   set(s) {
+    const perr = (s.player || {}).error || null;  // (the built-in player stopped: say why, once)
+    if (perr && perr !== this.playerError && /refuses/.test(perr)) toast("🎧 Spotify blocks the built-in player for your account, so the music moved to Spotify in the background.", 7000);
+    this.playerError = perr;
     if (!s.full) { this.lists = null; this.results = null; }
     const linkedNow = !!s.full && !this.wasLinked;
     this.wasLinked = !!s.full;
@@ -793,7 +796,7 @@ const Player = {
     if (!p.enabled) {
       if (p.error) say(p.error, "mu-err");
       say(`Plays music right here, without the Spotify app (much less memory). In Spotify it shows up as a speaker called “${p.name}”. Needs Spotify Premium.`);
-      btns.append(this.button(p.signedIn ? "Turn on" : "Turn on (sign in once)", () => api("spotify_player", "on"), true));
+      btns.append(this.button(p.error ? "Try again" : p.signedIn ? "Turn on" : "Turn on (sign in once)", () => api("spotify_player", "on"), !p.error));
       if (p.signedIn) btns.append(this.button("Forget its sign-in", () => api("spotify_player", "sign_out")));
     } else if (p.state === "signin") {
       say("Spotify's page is open in your browser: click Agree there. This is needed only the first time.");

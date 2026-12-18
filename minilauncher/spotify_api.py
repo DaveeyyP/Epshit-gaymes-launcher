@@ -227,7 +227,10 @@ class SpotifyAPI:
             try:
                 with urllib.request.urlopen(req, timeout=10) as r:
                     raw = r.read()
-                    return json.loads(raw) if raw.strip() else None
+                    try:
+                        return json.loads(raw) if raw.strip() else None
+                    except ValueError:
+                        return None  # (some player commands answer "OK" with plain text: it worked)
             except urllib.error.HTTPError as e:
                 try:
                     info = json.loads(e.read() or b"{}").get("error") or {}
@@ -313,6 +316,23 @@ class SpotifyAPI:
             if not device:
                 raise ApiError("Spotify isn't open on any device: start Spotify first.")
             return self.call(method, path, body, dict(query or {}, device_id=device["id"]))
+
+    def transfer(self, device_id, play=True):
+        """Moves what's playing to another device (and keeps it playing)."""
+        return self.call("PUT", "/me/player", {"device_ids": [device_id], "play": play})
+
+    def find_device(self, name=None, seconds=0):
+        """A device by name, or the Spotify app on this computer; waits up to `seconds` for it to show up."""
+        end = time.time() + seconds
+        while True:
+            devices = (self.get("/me/player/devices") or {}).get("devices") or []
+            hit = next((d for d in devices if d.get("name") == name), None) if name else None
+            if not name:
+                pc = socket.gethostname().lower()
+                hit = next((d for d in devices if d.get("type") == "Computer" and d.get("name", "").lower() == pc and d.get("name") != self.prefer_device), None)
+            if hit or time.time() >= end:
+                return hit
+            time.sleep(1)
 
     def command(self, cmd, arg=None, current=None):
         current = current or {}

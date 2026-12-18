@@ -40,8 +40,14 @@ def find_engine():
 
 
 class BuiltinPlayer:
-    def __init__(self, on_change):
+    BLOCKED = ("Spotify won't give the built-in player your songs: it refuses the decryption keys for this account. "
+               "This is a known problem with the open-source player (mostly newer Spotify accounts), not something "
+               "the launcher can fix. Music plays through Spotify in the background instead.")
+
+    def __init__(self, on_change, on_blocked=None):
         self.on_change = on_change
+        self.on_blocked = on_blocked  # called when Spotify refuses this account's songs (see _line)
+        self.key_errors = 0
         self.engine = find_engine()
         self.proc = None
         self.lock = threading.Lock()
@@ -108,6 +114,7 @@ class BuiltinPlayer:
             self.wanted = True
             self.error = None
             self.signin_url = None
+            self.key_errors = 0
             args = [self.engine, "--name", NAME, "--device-type", "computer", "--cache", HOME,
                     "--disable-audio-cache", "--disable-discovery", "--enable-oauth",
                     "--bitrate", "320", "--backend", "rodio", "--initial-volume", "60"]
@@ -204,8 +211,24 @@ class BuiltinPlayer:
             self._set("signin")
         elif "Authenticated as" in line:
             self._set("ready")
+        elif "error audio key" in line:
+            # Spotify refused a song's key; twice in a row (no song loaded in between): it refuses them all
+            self.key_errors += 1
+            if self.key_errors == 2:
+                crashlog.log("built-in player: Spotify refuses the audio keys for this account (librespot #1649)")
+                threading.Thread(target=self._blocked, daemon=True).start()
+        elif ") loaded" in line:
+            self.key_errors = 0
         elif re.search(r"Failed to get Spotify access token|Premium|Bad credentials|LoginFailed", line):
             self.error = self._reason(line) or self.error
+
+    def _blocked(self):
+        self.enabled = False
+        self._save()
+        self.stop()
+        self._set("error", self.BLOCKED)
+        if self.on_blocked:
+            self.on_blocked()
 
     @staticmethod
     def _reason(text):
