@@ -21,6 +21,8 @@ What works:
   - Deleting games puts them in the Trash
   - Music player for Spotify: needs playerctl (sudo apt install playerctl); playlists and search
     also need Spicetify (spicetify.app), then Music -> Connect
+  - With Spotify Premium: the built-in player (Music -> Turn on) plays without the Spotify app.
+    It uses ALSA for sound (libasound2: already there on almost every system)
 Riot and Rockstar games are Windows-only launchers: those parts stay empty on Linux.
 
 The window uses Qt's web engine (lighter on memory). To use your system's GTK WebKit instead,

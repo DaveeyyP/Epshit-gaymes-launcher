@@ -7,7 +7,7 @@ Data: %APPDATA%\\MiniLauncher (Windows), ~/.local/share/MiniLauncher (Linux)
 Where things are (folder "minilauncher"):
   app.py             everything the launcher does when you click something
   ui.py              connects app.py to the window (a local web page) and its dialogs
-  web/               the window itself: index.html, style.css, app.js, scenes.js (backgrounds)
+  web/               the window itself: index.html, style.css, app.js, videos/ (background videos)
   config.py          paths and sizes             system.py     Windows/Linux differences (Wine, Trash...)
   store.py           your library (games.json)   tracker.py    playtime (which games are running)
   epic.py            Epic games and art          legendary_epic.py  Epic sign-in/updates (Legendary, Heroic)
@@ -15,7 +15,7 @@ Where things are (folder "minilauncher"):
   riot.py, rockstar.py   Riot and Rockstar games covers.py     cover art and placeholders
   installer.py       setup files, ROMs, deleting games         discord.py    Discord activity
   window.py          the window (its own process)              background.py tray, one copy at a time
-  spotify.py         the music player (with spicetify_bridge.py)
+  spotify.py         the music player (with spicetify_bridge.py, spotify_api.py, builtin_player.py)
   updater.py         updates from GitHub releases              crashlog.py   errors.log
 """
 import importlib.util

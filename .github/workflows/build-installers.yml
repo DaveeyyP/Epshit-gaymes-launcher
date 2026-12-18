@@ -26,10 +26,25 @@ jobs:
           $version = "${{ github.ref_name }}".TrimStart("v")
           if ("${{ github.ref_type }}" -ne "tag") { $version = "dev" }
           Set-Content -Path minilauncher\version.py -Value "VERSION = `"$version`"" -Encoding utf8
+      # the built-in Spotify player (librespot, open source): compiled once, then kept in the cache
+      - uses: actions/cache@v4
+        with:
+          path: ~/librespot-build
+          key: librespot-0.8.0-windows-1
+      - name: Build the built-in Spotify player
+        shell: pwsh
+        run: |
+          $out = "$HOME\librespot-build"
+          if (-not (Test-Path "$out\bin\librespot.exe")) {
+            cargo install librespot --version 0.8.0 --locked --no-default-features --features "rustls-tls-webpki-roots,rodio-backend" --root $out
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          New-Item -ItemType Directory -Force minilauncher\bin | Out-Null
+          Copy-Item "$out\bin\librespot.exe" minilauncher\bin\
       - name: Build the program
         run: >
           python -m PyInstaller --noconfirm --clean --windowed --name "Epshit Gaymes Launcher"
-          --icon "minilauncher\web\icon.ico" --add-data "minilauncher\web;minilauncher\web"
+          --icon "minilauncher\web\icon.ico" --add-data "minilauncher\web;minilauncher\web" --add-binary "minilauncher\bin\librespot.exe;minilauncher\bin"
           --collect-submodules legendary --collect-data webview --collect-data pythonnet --hidden-import clr --collect-all winrt --hidden-import pystray._win32 --exclude-module numpy --exclude-module setuptools launcher.py
       - name: Build the installer
         shell: pwsh
@@ -49,9 +64,22 @@ jobs:
           path: dist-installer/EpshitGaymesLauncher-Windows-Setup.exe
 
   linux:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04  # (an older system: the built-in player then runs on older Linux versions too)
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: ~/librespot-build
+          key: librespot-0.8.0-linux-1
+      - name: Build the built-in Spotify player
+        run: |
+          out="$HOME/librespot-build"
+          if [ ! -x "$out/bin/librespot" ]; then
+            sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev pkg-config
+            cargo install librespot --version 0.8.0 --locked --no-default-features --features "rustls-tls-webpki-roots,rodio-backend" --root "$out"
+            strip "$out/bin/librespot"
+          fi
+          mkdir -p minilauncher/bin && cp "$out/bin/librespot" minilauncher/bin/ && chmod +x minilauncher/bin/librespot
       - name: Build the installer
         run: |
           if [ "${{ github.ref_type }}" = tag ]; then export APP_VERSION="${GITHUB_REF_NAME#v}"; fi

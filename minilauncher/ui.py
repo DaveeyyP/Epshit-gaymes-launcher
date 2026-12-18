@@ -13,6 +13,7 @@ import heapq
 import json
 import mimetypes
 import os
+import re
 import secrets
 import threading
 import time
@@ -21,6 +22,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from .config import DATA_DIR
 from . import crashlog
+from . import backgrounds
 
 PAGE_SETTINGS = os.path.join(DATA_DIR, "page_settings.json")
 
@@ -277,12 +279,52 @@ class Bridge:
                 except (BrokenPipeError, ConnectionResetError):
                     pass  # the page was closed or reloaded while waiting
 
+            def _send_bg(self, file):
+                """One of your background videos/pictures, in parts when the player asks (Range), so a
+                big video isn't read into memory and looping/seeking works."""
+                path = backgrounds.path_of(file)
+                if not path:
+                    return self.send_error(404)
+                size = os.path.getsize(path)
+                start, end = 0, size - 1
+                m = re.match(r"bytes=(\d*)-(\d*)$", self.headers.get("Range", "").strip())
+                if m and (m.group(1) or m.group(2)):
+                    if m.group(1):
+                        start = int(m.group(1))
+                        end = min(int(m.group(2)), size - 1) if m.group(2) else size - 1
+                    else:  # the last n bytes
+                        start = max(0, size - int(m.group(2)))
+                    if start > end:
+                        self.send_response(416)
+                        self.send_header("Content-Range", f"bytes */{size}")
+                        return self.end_headers()
+                try:
+                    self.send_response(206 if m else 200)
+                    self.send_header("Content-Type", backgrounds.TYPES[os.path.splitext(path)[1].lower()])
+                    self.send_header("Accept-Ranges", "bytes")
+                    self.send_header("Content-Length", str(end - start + 1))
+                    if m:
+                        self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+                    self.send_header("Cache-Control", "no-cache")
+                    self.end_headers()
+                    with open(path, "rb") as f:
+                        f.seek(start)
+                        left = end - start + 1
+                        while left > 0:
+                            chunk = f.read(min(left, 1 << 20))
+                            if not chunk:
+                                break
+                            self.wfile.write(chunk)
+                            left -= len(chunk)
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                    pass  # the player stopped reading (it asks again for the part it needs)
+
             def do_GET(self):
                 if not self._ok_host():
                     return self.send_error(403)
                 url = urlparse(self.path)
                 query = parse_qs(url.query)
-                if url.path.startswith(("/api/", "/cover/")) and not self._authorized(query):
+                if url.path.startswith(("/api/", "/cover/", "/bg/")) and not self._authorized(query):
                     return self.send_error(403)
                 if url.path == "/api/window_poll":
                     body = json.dumps(bridge.window_poll(int(query.get("after", ["0"])[0])))
@@ -296,6 +338,8 @@ class Bridge:
                         return self.send_error(404)
                     # the page adds ?v=<n> when a cover changes, so it can be cached
                     return self._send(200, data, "image/jpeg", cache="max-age=31536000")
+                if url.path.startswith("/bg/"):
+                    return self._send_bg(unquote(url.path[len("/bg/"):]))
                 name = "index.html" if url.path == "/" else unquote(url.path.lstrip("/"))
                 path = os.path.normpath(os.path.join(WEB_DIR, name))
                 if not path.startswith(WEB_DIR + os.sep) or not os.path.isfile(path):

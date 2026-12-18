@@ -36,7 +36,8 @@ from . import crashlog
 from .config import DATA_DIR
 from .spicetify_bridge import EXTENSION_NAME, EXTENSION_VERSION, extension_source
 from .spotify_api import ApiError, SpotifyAPI
-from .system import IS_WIN, HOME
+from .system import IS_WIN, HOME, open_uri
+from .builtin_player import BuiltinPlayer, NAME as PLAYER_NAME
 
 LINK_PORT = 47853                          # the WebSocket the Spicetify extension connects to
 LINK_FILE = os.path.join(DATA_DIR, "spotify_link.json")
@@ -117,6 +118,73 @@ def spotify_running():
         if (p.info["name"] or "").lower() in ("spotify.exe", "spotify"):
             return True
     return False
+
+
+def start_hidden():
+    """Starts the Spotify app minimized, so music can play without its window showing. True if it was started."""
+    kind = spotify_install()
+    if not kind or spotify_running():
+        return False
+    crashlog.log(f"spotify: starting the {kind} app minimized")
+    try:
+        if kind == "desktop":
+            subprocess.Popen([os.path.join(os.environ["APPDATA"], "Spotify", "Spotify.exe"), "--minimized"],
+                             creationflags=NO_WINDOW, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        elif kind == "store":
+            open_uri("spotify:")  # (the Store app takes no options: its window is minimized below)
+        else:
+            cmd = {"flatpak": ["flatpak", "run", "com.spotify.Client", "--minimized"],
+                   "snap": ["snap", "run", "spotify", "--minimized"]}.get(kind, ["spotify", "--minimized"])
+            subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+    except OSError as e:
+        crashlog.log(f"spotify: couldn't start it: {e}")
+        return False
+    threading.Thread(target=_minimize_spotify, daemon=True).start()
+    return True
+
+
+def _minimize_spotify(seconds=20):
+    """Minimizes Spotify's window as soon as it shows up (without taking the focus)."""
+    end = time.time() + seconds
+    while time.time() < end:
+        time.sleep(0.5)
+        try:
+            if IS_WIN:
+                if _minimize_windows():
+                    return
+            elif shutil.which("xdotool"):  # (X11; on Wayland windows can't be minimized by another program)
+                r = subprocess.run(["xdotool", "search", "--onlyvisible", "--class", "spotify"], capture_output=True, text=True, timeout=5)
+                ids = r.stdout.split()
+                for wid in ids:
+                    subprocess.run(["xdotool", "windowminimize", wid], capture_output=True, timeout=5)
+                if ids:
+                    return
+            else:
+                return
+        except Exception as e:
+            crashlog.log(f"spotify: minimizing failed: {e!r}")
+            return
+
+
+def _minimize_windows():
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+    pids = {p.pid for p in psutil.process_iter(["name"]) if (p.info["name"] or "").lower() == "spotify.exe"}
+    found = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(hwnd, _):
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if pid.value in pids and user32.IsWindowVisible(hwnd) and user32.GetWindowTextLengthW(hwnd) > 0:
+            found.append(hwnd)
+        return True
+    user32.EnumWindows(each, 0)
+    for hwnd in found:
+        user32.ShowWindow(hwnd, 7)  # SW_SHOWMINNOACTIVE: minimized, focus stays where it is
+    return bool(found)
 
 
 def spicetify_status():
@@ -490,6 +558,9 @@ class Spotify:
         self.wake = threading.Event()
         self.current = self._empty()
         self.api = SpotifyAPI()      # your Spotify account through the official Web API (spotify_api.py)
+        self.player = BuiltinPlayer(self._player_changed)  # plays without the Spotify app (builtin_player.py)
+        self.api.wake_device = self.wake_device
+        self.api.prefer_device = PLAYER_NAME if self.player.enabled else None
         self.api_state = None
         self.api_next = 0            # when to ask the API again (every 3 s; sooner after a command)
         self.api_at = 0              # when api_state was fetched
@@ -502,10 +573,26 @@ class Spotify:
     def start(self):
         self.link.start()
         threading.Thread(target=self._loop, daemon=True, name="spotify").start()
+        self.player.autostart()
 
     def stop(self):
         self.stop_flag.set()
         self.wake.set()
+        self.player.stop()
+
+    # ---- something to play on, when nothing is open
+    def _player_changed(self):
+        self.api.prefer_device = PLAYER_NAME if self.player.enabled else None
+        self.api_next = 0
+        self.wake.set()
+
+    def wake_device(self):
+        """Nothing is playing anywhere and you pressed play: start the built-in player (if it's on), or else
+        the Spotify app, minimized. True if something was started (the caller waits for it to show up)."""
+        if self.player.enabled and self.player.engine:
+            self.player.start()
+            return self.player.wait_ready(15)
+        return start_hidden()
 
     # ---- the extension
     def _link_changed(self, connected):
@@ -596,10 +683,15 @@ class Spotify:
             got = self.media.state()
             if got:
                 state.update(got, source="system")
+        if not ls and self.api.connected and self.player.ready():
+            state["running"] = True       # (the built-in player is ready to play, even with nothing playing)
+            state["source"] = state["source"] or "api"
+            state["account"] = state["account"] or self.api.account()
         state["setup"] = dict(self.setup, extOld=self.linked and self.link.version < EXTENSION_VERSION)
         state["linked"] = self.linked
         state["full"] = self.linked or self.api.connected  # playlists, search, shuffle, repeat, volume
         state["api"] = self.api.status()
+        state["player"] = self.player.status()
         self._publish(state)
 
     def _api_state(self):
@@ -644,6 +736,10 @@ class Spotify:
             try:
                 self.api.command(cmd, arg, self.current)
             except ApiError as e:
+                if self.player.enabled and self.player.state == "signin":
+                    raise RuntimeError("Finish signing in to the built-in player in your browser first.")
+                if self.player.enabled and self.player.error:
+                    raise RuntimeError(self.player.error)
                 # (e.g. no Premium: the basic buttons still work through the system's media controls)
                 if cmd in self.BASIC and self.media and self.media.ok:
                     self.media.command(cmd, arg)
@@ -652,12 +748,26 @@ class Spotify:
             self.api_next = time.time() + 0.6  # (Spotify needs a moment before it reports the change)
         elif cmd in self.LINK_ONLY:
             raise RuntimeError("This needs Spicetify or your Spotify account connected")
-        elif self.media and self.media.ok:
-            self.media.command(cmd, arg)
         else:
-            raise RuntimeError("Spotify isn't reachable")
+            if cmd == "toggle" and not self.running and start_hidden():  # nothing open: start Spotify minimized
+                self._wait_for(lambda: self.linked or (self.media and self.media.ok and self.media.state()), 25)
+                if self.linked:
+                    return self.command(cmd, arg)
+            if self.media and self.media.ok:
+                self.media.command(cmd, arg)
+            else:
+                raise RuntimeError("Spotify isn't reachable")
         self.wake.set()
         return True
+
+    def _wait_for(self, ok, seconds):
+        end = time.time() + seconds
+        while time.time() < end:
+            self.running = spotify_running()
+            if ok():
+                return True
+            time.sleep(0.5)
+        return False
 
     def playlists(self):
         if self.linked:

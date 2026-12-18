@@ -280,9 +280,17 @@ class SpotifyAPI:
                 "volume": (device.get("volume_percent") / 100) if device.get("volume_percent") is not None else None,
                 "context": (p.get("context") or {}).get("uri")}
 
+    prefer_device = None  # the built-in player's name, when it's on (builtin_player.py)
+    wake_device = None    # starts something to play on (the built-in player, or Spotify minimized); set by spotify.py
+
     def _this_pc(self):
-        """The Spotify app on this computer, as a Spotify Connect device (for "play" with nothing playing)."""
+        """The device to play on when nothing is playing: the built-in player if it's on, else the Spotify app
+        on this computer."""
         devices = (self.get("/me/player/devices") or {}).get("devices") or []
+        if self.prefer_device:
+            mine = next((d for d in devices if d.get("name") == self.prefer_device), None)
+            if mine:
+                return mine
         name = socket.gethostname().lower()
         for d in devices:
             if d.get("type") == "Computer" and d.get("name", "").lower() == name:
@@ -296,6 +304,12 @@ class SpotifyAPI:
             if str(e) != "NO_ACTIVE_DEVICE":
                 raise
             device = self._this_pc()
+            if (not device or (self.prefer_device and device.get("name") != self.prefer_device)) and self.wake_device and self.wake_device():
+                for _ in range(20):  # (it takes a few seconds to show up in your account)
+                    device = self._this_pc()
+                    if device and (not self.prefer_device or device.get("name") == self.prefer_device):
+                        break
+                    time.sleep(1)
             if not device:
                 raise ApiError("Spotify isn't open on any device: start Spotify first.")
             return self.call(method, path, body, dict(query or {}, device_id=device["id"]))

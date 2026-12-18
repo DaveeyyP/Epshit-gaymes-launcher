@@ -9,19 +9,6 @@
 <body class="intro-on">
 <div class="intro" id="intro">
   <canvas id="introFx"></canvas>
-  <div class="intro-sky">
-    <div class="intro-planet"><i class="pring back"></i><i class="ball"></i><i class="pring front"></i></div>
-    <div class="intro-sun"></div>
-    <div class="intro-cloud c1"></div><div class="intro-cloud c2"></div><div class="intro-cloud c3"></div>
-    <svg class="intro-mountains back" viewBox="0 0 1600 260" preserveAspectRatio="none"><path d="M0 260 L0 170 L120 120 L210 150 L330 70 L430 130 L520 95 L640 160 L760 60 L880 140 L980 100 L1090 150 L1200 80 L1310 140 L1420 110 L1520 150 L1600 120 L1600 260 Z"/></svg>
-    <canvas class="intro-city" id="introCity"></canvas>
-    <svg class="intro-mountains front" viewBox="0 0 1600 260" preserveAspectRatio="none"><path d="M0 260 L0 210 L90 180 L200 220 L300 160 L380 200 L470 175 L560 225 L1040 225 L1120 170 L1230 205 L1320 150 L1430 200 L1510 175 L1600 200 L1600 260 Z"/></svg>
-    <canvas class="intro-palms" id="introPalms"></canvas>
-  </div>
-  <div class="intro-floor"><div class="intro-grid"></div></div>
-  <div class="intro-reflect"></div>
-  <div class="intro-haze"></div>
-  <div class="intro-horizon"></div>
   <div class="intro-stage">
     <div class="intro-rays"></div>
     <div class="intro-core"></div>
@@ -36,18 +23,7 @@
   <button class="intro-sound" id="introSound" title="Sound on/off">🔊</button>
 </div>
 
-<div class="world" id="world" aria-hidden="true">
-  <div class="world-sky">
-    <div class="world-glow"></div>
-    <div class="world-sun"></div>
-    <svg class="world-mtn back" viewBox="0 0 1600 260" preserveAspectRatio="none"><path d="M0 260 L0 170 L120 120 L210 150 L330 70 L430 130 L520 95 L640 160 L760 60 L880 140 L980 100 L1090 150 L1200 80 L1310 140 L1420 110 L1520 150 L1600 120 L1600 260 Z"/></svg>
-    <svg class="world-mtn front" viewBox="0 0 1600 260" preserveAspectRatio="none"><path d="M0 260 L0 210 L90 180 L200 220 L300 160 L380 200 L470 175 L560 225 L1040 225 L1120 170 L1230 205 L1320 150 L1430 200 L1510 175 L1600 200 L1600 260 Z"/></svg>
-  </div>
-  <div class="world-floor"><div class="world-grid"></div></div>
-  <div class="world-horizon"></div>
-  <div class="world-fade"></div>
-  <div class="world-embers"><i style="--x:8%;--d:0s;--t:11s"></i><i style="--x:21%;--d:3.5s;--t:14s"></i><i style="--x:34%;--d:7s;--t:12s"></i><i style="--x:47%;--d:1.8s;--t:15s"></i><i style="--x:59%;--d:5.2s;--t:13s"></i><i style="--x:71%;--d:9s;--t:11s"></i><i style="--x:83%;--d:2.6s;--t:16s"></i><i style="--x:94%;--d:6.4s;--t:12s"></i></div>
-</div>
+<div class="world" id="world" aria-hidden="true"></div>
 
 <aside class="side">
   <img class="side-logo" src="logo.png" alt="" draggable="false">
@@ -130,6 +106,17 @@
     <label class="search">
       <span>⌕</span>
       <input id="search" placeholder="Search your games" spellcheck="false" autocomplete="off">
+    </label>
+    <label class="sort" title="Sort the library">
+      <span>⇅</span>
+      <select id="sortSel">
+        <option value="smart">Recommended</option>
+        <option value="name">Name (A–Z)</option>
+        <option value="last">Last played</option>
+        <option value="time">Time played</option>
+        <option value="size">Size on disk</option>
+        <option value="added">Date added</option>
+      </select>
     </label>
   </header>
   <div class="chips" id="chips"></div>
@@ -225,21 +212,18 @@
       <button class="theme" data-theme="gold"><i style="--s1:#ca8a04;--s2:#eab308;--s3:#a16207"></i><b>Royal gold</b><small>Black and gold</small></button>
       <button class="theme" data-theme="ice"><i style="--s1:#0284c7;--s2:#38bdf8;--s3:#e0f2fe"></i><b>Arctic</b><small>Ice blue and white</small></button>
       <button class="theme" data-theme="vapor"><i style="--s1:#f472b6;--s2:#2dd4bf;--s3:#a78bfa"></i><b>Vaporwave</b><small>Pastel pink and aqua</small></button>
+      <div class="theme custom" data-theme="custom" role="button" tabindex="0"><i id="customSwatch"></i><b>Custom</b><small>Your own colors</small>
+        <span class="pickers"><label>Main <input type="color" id="customA"></label><label>Second <input type="color" id="customC"></label></span></div>
     </div>
-    <div class="look-label">Background scene</div>
-    <div class="scenes" id="scenes">
-      <button class="scene" data-scene="synthwave"><span>🌅</span><b>Synthwave</b></button>
-      <button class="scene" data-scene="garden"><span>🌷</span><b>Night garden</b></button>
-      <button class="scene" data-scene="space"><span>🪐</span><b>Deep space</b></button>
-      <button class="scene" data-scene="beach"><span>🌊</span><b>Moonlit beach</b></button>
-      <button class="scene" data-scene="city"><span>🌧</span><b>Rainy city</b></button>
-      <button class="scene" data-scene="snow"><span>🏔</span><b>Snowy peaks</b></button>
-      <button class="scene" data-scene="none"><span>⬛</span><b>None</b></button>
-    </div>
+    <div class="look-label">Video scenes <small>rendered loops; played by the graphics card's video decoder, paused while you play</small></div>
+    <div class="scenes mine-row" id="videoScenes"></div>
+    <div class="look-label">Your own background <small>a looping video or a picture (MP4, WebM, MOV, GIF, JPG, PNG, WebP)</small></div>
+    <div class="scenes mine-row" id="myScenes"></div>
+    <label class="dim-row" id="bgDimRow">Darken videos and pictures so the library stays readable <input type="range" id="bgDim" min="0" max="85" step="1"></label>
     <div class="look-label">Performance</div>
     <label class="remember"><input type="checkbox" id="fpsMode"> FPS-friendly mode: pause the launcher's animations and effects while a game is running</label>
     <label class="remember" id="trayRow"><input type="checkbox" id="trayMode"> Closing the window keeps the launcher running in the tray (Quit from the tray icon)</label>
-    <label class="remember"><input type="checkbox" id="liteMode"> Lite mode: no intro and no animated background (less memory and CPU)</label>
+    <label class="remember"><input type="checkbox" id="liteMode"> Lite mode: no intro and no background video (less memory and CPU)</label>
     <div class="look-foot"><span id="versionText"></span><span class="look-btns"><button class="btn small" id="updateBtn">Check for updates</button><button class="btn small" id="quitBtn">Quit launcher</button></span></div>
   </div>
 </div>
@@ -334,7 +318,6 @@
   </svg></div>
 <div class="toast" id="toast" hidden></div>
 
-<script src="scenes.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

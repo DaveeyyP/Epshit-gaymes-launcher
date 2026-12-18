@@ -3,6 +3,7 @@
 import json
 import os
 import threading
+import time
 import uuid
 
 from .config import DATA_DIR, DATA_FILE
@@ -54,6 +55,7 @@ class Store:
                 g.setdefault("playtime", 0)
                 g.setdefault("last_played", None)
                 g.setdefault("installed", True)  # games from a disk scan are installed
+                g.setdefault("added", int(time.time()))  # for "Sort: date added"
                 self.games.append(g)
                 keys.add(k)
                 added += 1

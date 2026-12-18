@@ -31,9 +31,11 @@ from .riot import scan_riot
 from .rockstar import scan_rockstar
 from .tracker import Tracker
 from . import installer
+from . import disksize
+from . import backgrounds
 from .discord import DiscordPresence, activity_for, browsing_activity, LOGO
 from .ui import Loop, bridge, messagebox, filedialog, simpledialog
-from .spotify import Spotify, install_bridge, remove_bridge
+from .spotify import Spotify, install_bridge, remove_bridge, start_hidden
 from .spotify_api import DASHBOARD
 from .background import remember_instance, forget_instance, start_window, make_tray, song_line
 
@@ -66,6 +68,7 @@ class App:
         self.groups = {}                 # card id -> ids of the same game on other stores (merged cards)
         self.prev_running = set()        # to notice when a game closes (cloud saves upload then)
         self.syncing = {}                # gid -> "Downloading saves…" while Legendary syncs them
+        self.sizing = False              # measuring games' sizes on disk (disksize.py)
 
         bridge.loop = self.loop
         bridge.cover_source = self.cover_bytes
@@ -78,6 +81,9 @@ class App:
         self.updating = None             # while updating: {version, stage: download/install, progress}
         self.declined_updates = set()
         bridge.api("check_update_now", lambda: self.check_update(by_hand=True))
+        bridge.api("bg_list", backgrounds.listing, wait=True)
+        bridge.api("bg_add", self.bg_add)
+        bridge.api("bg_remove", self.bg_remove, wait=True)
         # the music player (spotify.py): its news goes to the page as "spotify" events
         self.spotify = Spotify(self.music_changed)
         self.tray_song = None
@@ -86,10 +92,11 @@ class App:
         bridge.api("spotify_playlists", self.spotify.playlists, direct=True)
         bridge.api("spotify_search", self.spotify.search, direct=True)
         bridge.api("spotify_account", self.spotify_account, direct=True)
-        bridge.api("spotify_open", lambda: open_uri("spotify:"))
+        bridge.api("spotify_open", lambda: start_hidden() or open_uri("spotify:"))  # (minimized when it isn't open yet)
         bridge.api("spotify_link", lambda which: open_uri({
             "download": "https://www.spotify.com/download/", "spicetify": "https://spicetify.app/"}[which]))
         bridge.api("spotify_setup", self.spotify_setup)
+        bridge.api("spotify_player", self.spotify_player, direct=True)
         # the window is its own process (window.py): closing it frees the web engine's memory
         self.url = None
         self.win_proc = None
@@ -233,6 +240,7 @@ class App:
         self.load_steam_playtime()
         self.after(15000, self.load_epic_playtime)
         self.after(10000, self.check_update)
+        self.after(60000, self.measure_sizes)
 
     # ---------- what the page shows
     @staticmethod
@@ -252,16 +260,20 @@ class App:
         searches and sorts, so this is cheap."""
         games = self.library_games()
         running = self.tracker.running
+        order = {g["id"]: i for i, g in enumerate(self.store.games)}  # (games added before dates were saved)
         cards, downloads, total_speed = [], [], 0
         self.groups = {}
         for members in self.merged(games):
             g = self.pick_primary(members, running)
             v = self.card_view(g, g["id"] in running)
             playtime = sum(m.get("playtime", 0) for m in members)
+            status = next((m["status"] for m in [g] + members if m.get("status")), None)
             last = max((m.get("last_played") or 0) for m in members)
             v.update(id=g["id"], source=g["source"], sources=sorted({m["source"] for m in members}),
                      installed=any(m.get("installed", True) for m in members),
                      running=g["id"] in running, lastPlayed=last, playtime=playtime,
+                     size=sum(m.get("size", 0) for m in members if m.get("installed", True)), status=status,
+                     added=max(m.get("added") or order.get(m["id"], 0) for m in members),
                      cover=f"/cover/{g['id']}?v={self.cover_ver.get(g['id'], 0)}")
             if len(members) > 1:
                 self.groups[g["id"]] = [m["id"] for m in members]
@@ -400,6 +412,66 @@ class App:
         return 0
 
     # ---------- Steam playtime
+    # ---------- your own background videos and pictures (backgrounds.py)
+    def bg_add(self):
+        path = filedialog.askopenfilename(title="Pick a video or picture for the background",
+                                          filetypes=backgrounds.FILE_TYPES)
+        if not path:
+            return
+        try:
+            big = os.path.getsize(path) > 50 * 1024 * 1024
+        except OSError:
+            big = False
+        if backgrounds.needs_converting(path):
+            bridge.emit("toast", text="Converting the video to WebM so Linux can play it… (about as long as the video)")
+        elif big:
+            bridge.emit("toast", text="Adding the video… (it's big, this takes a moment)")
+
+        def work():
+            try:
+                file = backgrounds.add(path)
+            except Exception as e:
+                crashlog.log(f"adding background failed: {e}")
+                bridge.emit("toast", text=f"Couldn't add it: {e}")
+                return
+            bridge.emit("backgrounds", list=backgrounds.listing(), pick=file)
+        threading.Thread(target=work, daemon=True).start()
+
+    def bg_remove(self, file):
+        try:
+            backgrounds.remove(file)
+        except OSError as e:
+            bridge.emit("toast", text=f"Couldn't remove it: {e}")
+        return backgrounds.listing()
+
+    def measure_sizes(self):
+        """Measures how much space installed games take, one at a time in the background (and again every
+        hour, for new installs). Stops while a game runs, so the disk is free for the game."""
+        self.after(3600 * 1000, self.measure_sizes)
+        if self.sizing:
+            return
+        todo = [dict(g) for g in self.store.games if self.is_visible(g) and disksize.needs_measuring(g)]
+        if not todo:
+            return
+        self.sizing = True
+
+        def busy():
+            return bool(self.tracker.running) or self.quitting
+
+        def work():
+            try:
+                for g in todo:
+                    if busy():
+                        break
+                    r = disksize.measure(g, busy)
+                    if r:
+                        self.inbox.put(("size", g["id"], *r))
+            except Exception as e:
+                crashlog.log(f"measuring sizes failed: {e}")
+            finally:
+                self.sizing = False
+        threading.Thread(target=work, daemon=True).start()
+
     def load_steam_playtime(self):
         """Reads Steam's own playtime records in the background, and again every 10 minutes."""
         threading.Thread(target=lambda: self.inbox.put(("steam_playtime", steam_playtimes())), daemon=True).start()
@@ -626,7 +698,7 @@ class App:
                     self.cover_failed.add(gid)
         except queue.Empty:
             pass
-        changed = False
+        changed = sized = False
         status = dict(self.library_status)
         try:
             while True:
@@ -635,6 +707,11 @@ class App:
                     self.library_status[msg[1]] = msg[2]
                 elif msg[0] == "epic":
                     changed |= self.apply_epic_results(*msg[1:])
+                elif msg[0] == "size":
+                    g = self.store.get(msg[1])
+                    if g:
+                        g.update(size=msg[2], size_of=msg[3], size_at=int(time.time()))
+                        sized = changed = True
                 elif msg[0] == "steam_playtime":
                     changed = self.apply_steam_playtime(msg[1]) or changed
                 elif msg[0] == "synced":
@@ -672,6 +749,8 @@ class App:
                     changed |= self.apply_steam_library(*msg[1:])
         except queue.Empty:
             pass
+        if sized:
+            self.store.save()
         if changed or status != self.library_status:
             self.refresh()
         self.after(200, self.poll)
@@ -680,6 +759,10 @@ class App:
         running = set(self.tracker.running)
         for gid in running - self.prev_running:  # in errors.log, so a crash can be matched to a game
             crashlog.log(f"game started: {(self.store.get(gid) or {}).get('name', gid)}")
+            card = next((c for c, ids in self.groups.items() if gid in ids), gid)
+            if self.status_of(card) == "want":  # you started something from your backlog: it's Playing now
+                self.set_status(card, "playing")
+                bridge.emit("toast", text=f"🎮 {(self.store.get(gid) or {}).get('name', 'The game')} moved to Playing")
         for gid in self.prev_running - running:
             crashlog.log(f"game closed: {(self.store.get(gid) or {}).get('name', gid)}")
         # closed during a game (no tray): the window comes back when the last game closes
@@ -1252,6 +1335,25 @@ class App:
         self.spotify.wake.set()
         return True
 
+    def spotify_player(self, action):
+        """The built-in player (builtin_player.py): 'on', 'off', 'signin' (open the page again), 'sign_out'."""
+        p = self.spotify.player
+        if action == "on":
+            if not p.signed_in():
+                bridge.emit("toast", text="Spotify's sign-in page opens in your browser: allow it there (only once).")
+            threading.Thread(target=p.turn_on, daemon=True).start()
+        elif action == "off":
+            p.turn_off()
+        elif action == "signin":
+            p.open_signin() if p.signin_url and p.proc else threading.Thread(target=p.start, daemon=True).start()
+        elif action == "sign_out":
+            p.sign_out()
+        elif action == "again":  # (forget the old sign-in, then sign in fresh)
+            p.sign_out()
+            threading.Thread(target=p.turn_on, daemon=True).start()
+        self.spotify.wake.set()
+        return True
+
     # ---------- the music player's setup buttons
     def spotify_setup(self, action):
         """'connect' / 'disconnect' Spicetify, or 'media' (installs Windows media support, dev copy)."""
@@ -1558,6 +1660,11 @@ class App:
                 m.add_command(label="Pause in Steam", command=lambda: self.control_click(gid, "steam_downloads"))
             else:
                 m.add_command(label="Resume download", command=lambda: self.control_click(gid, "steam_resume"))
+        # your own tags: where the game is in your backlog
+        m.add_separator()
+        now = self.status_of(gid)
+        for key, label in self.STATUSES:  # one row of three buttons; the lit one is the game's tag (click again: no tag)
+            m.add_command(label=label, command=lambda k=key: self.set_status(gid, None if now == k else k), row=key, on=now == key)
         m.add_separator()
         m.add_command(label="Set cover image…", command=lambda: self.set_cover(gid))
         m.add_command(label="Re-download cover", command=lambda: self.redownload_cover(gid))
@@ -1679,6 +1786,29 @@ class App:
             self.store.save()
             self.refresh()
 
+    # ---------- your tags: Playing / Want to play / Finished (saved with the game; every store's copy gets it)
+    STATUSES = (("playing", "Playing"), ("want", "Want to play"), ("finished", "Finished"))
+
+    def status_of(self, gid):
+        for i in self.groups.get(gid) or [gid]:
+            g = self.store.get(i)
+            if g and g.get("status"):
+                return g["status"]
+        return None
+
+    def set_status(self, gid, status):
+        with self.store.lock:
+            for i in self.groups.get(gid) or [gid]:
+                g = self.store.get(i)
+                if not g:
+                    continue
+                if status:
+                    g["status"] = status
+                else:
+                    g.pop("status", None)
+        self.store.save()
+        self.refresh()
+
     def hide(self, gid):
         """Hidden apps stay out of the grid, even after a re-scan."""
         g = self.store.get(gid)
@@ -1787,10 +1917,10 @@ class _Menu:
     def __init__(self):
         self.items, self.actions = [], {}
 
-    def add_command(self, label, command, danger=False):
+    def add_command(self, label, command, danger=False, row=None, on=False):
         key = f"m{len(self.actions)}"
         self.actions[key] = command
-        self.items.append(dict(id=key, label=label, danger=danger))
+        self.items.append(dict(id=key, label=label, danger=danger, row=row, on=on))
 
     def add_separator(self):
         if self.items and not self.items[-1].get("sep"):

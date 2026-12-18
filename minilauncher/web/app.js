@@ -51,6 +51,7 @@ async function pump() {  // waits for news from Python: the library's state, dia
       for (const e of d.events) {
         if (e.kind === "dialog") queueDialog(e);
         else if (e.kind === "toast") toast(e.text, 3500);
+        else if (e.kind === "backgrounds") Look.got(e.list, e.pick);
         else if (e.kind === "spotify") Player.set(e.state);
         else if (e.kind === "update") UpdateScreen.show(e.info);
       }
@@ -63,17 +64,24 @@ async function pump() {  // waits for news from Python: the library's state, dia
 
 // ---------------------------------------------------------------- state, filters, sorting
 let state = { games: [] };
-const filters = { install: null, store: null };
+const filters = { install: null, store: null, dup: null, status: null };
+const anyFilter = () => !!(filters.install || filters.store || filters.dup || filters.status);
+const STATUS = { playing: "▶ PLAYING", want: "★ WANT TO PLAY", finished: "✓ FINISHED" };  // your tags (••• menu)
+const copies = (g) => (g.sources || [g.source]).length;  // stores you own this game on
 const GROUPS = [
   [null, [[null, "All"]]],
+  ["status", [["playing", "Playing"], ["want", "Want to play"], ["finished", "Finished"]]],
   ["install", [["installed", "Installed"], ["not_installed", "Not installed"]]],
   ["store", [["epic", "Epic Games"], ["steam", "Steam"], ["riot", "Riot Games"], ["rockstar", "Rockstar"], ["custom", "Non-launcher games"]]],
+  ["dup", [["dup", "Owned twice"]]],
 ];
 const chips = [];
 
 function passes(g, skip) {
   if (skip !== "install" && filters.install && g.installed !== (filters.install === "installed")) return false;
   if (skip !== "store" && filters.store && !(g.sources || [g.source]).includes(filters.store)) return false;
+  if (skip !== "dup" && filters.dup && copies(g) < 2) return false;
+  if (skip !== "status" && filters.status && g.status !== filters.status) return false;
   return true;
 }
 
@@ -85,7 +93,7 @@ function buildChips() {
       const b = document.createElement("button");
       b.className = "chip";
       b.onclick = () => {
-        if (group === null) { filters.install = filters.store = null; }
+        if (group === null) { filters.install = filters.store = filters.dup = filters.status = null; }
         else filters[group] = filters[group] === key ? null : key;
         $("main").scrollTop = 0;
         render(true);
@@ -102,9 +110,49 @@ function setState(s) {
   render();
 }
 
-function sortKey(a, b) {
-  return (b.running - a.running) || (b.installed - a.installed) || (b.lastPlayed - a.lastPlayed)
-    || a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+// Sort menu next to the search box (remembered)
+const Sort = {
+  KEYS: {
+    smart: (a, b) => (b.running - a.running) || (b.installed - a.installed) || (b.lastPlayed - a.lastPlayed) || Sort.byName(a, b),
+    name: (a, b) => Sort.byName(a, b),
+    last: (a, b) => (b.running - a.running) || ((b.lastPlayed || 0) - (a.lastPlayed || 0)) || Sort.byName(a, b),
+    time: (a, b) => (b.playtime - a.playtime) || Sort.byName(a, b),
+    size: (a, b) => ((b.size || 0) - (a.size || 0)) || (b.installed - a.installed) || Sort.byName(a, b),
+    added: (a, b) => ((b.added || 0) - (a.added || 0)) || Sort.byName(a, b),
+  },
+  mode: "smart",
+  byName: (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true }),
+  init() {
+    const sel = $("sortSel");
+    this.mode = this.KEYS[Prefs.getItem("ml-sort")] ? Prefs.getItem("ml-sort") : "smart";
+    sel.value = this.mode;
+    sel.onchange = () => {
+      this.mode = sel.value;
+      Prefs.setItem("ml-sort", this.mode);
+      $("main").scrollTop = 0;
+      render(true);
+    };
+  },
+};
+const sortKey = (a, b) => Sort.KEYS[Sort.mode](a, b);
+
+function fmtSize(n) {
+  if (n >= 1024 ** 4) return `${(n / 1024 ** 4).toFixed(2)} TB`;
+  if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(1)} GB`;
+  return `${Math.max(1, Math.round(n / 1024 ** 2))} MB`;
+}
+
+// the line under a game's name: normally from the launcher; the size or the store copies in some views
+function metaText(g) {
+  if (filters.dup && g.alts) {
+    const have = g.alts.filter((a) => a.installed).map((a) => STORE[a.source] || a.source);
+    const rest = g.alts.filter((a) => !a.installed).map((a) => STORE[a.source] || a.source);
+    return have.length ? `Installed: ${have.join(", ")}${rest.length ? ` · also on ${rest.join(", ")}` : ""}`
+      : `On ${rest.join(" and ")} · not installed`;
+  }
+  if (Sort.mode === "size" && g.installed) return g.size ? `${fmtSize(g.size)} on disk` : "Measuring size…";
+  if (Sort.mode === "added" && g.added > 1e9) return `Added ${new Date(g.added * 1000).toLocaleDateString()}`;
+  return g.meta;
 }
 
 let shownIds = "";
@@ -127,9 +175,10 @@ function render(animate) {
   // filter buttons with how many games each would show
   for (const c of chips) {
     let count, on;
-    if (c.group === null) { count = games.length; on = !filters.install && !filters.store; }
+    if (c.group === null) { count = games.length; on = !anyFilter(); }
     else {
-      count = games.filter((g) => passes(g, c.group) && (c.group === "store" ? (g.sources || [g.source]).includes(c.key) : g.installed === (c.key === "installed"))).length;
+      count = games.filter((g) => passes(g, c.group) && (c.group === "store" ? (g.sources || [g.source]).includes(c.key)
+        : c.group === "dup" ? copies(g) > 1 : c.group === "status" ? g.status === c.key : g.installed === (c.key === "installed"))).length;
       on = filters[c.group] === c.key;
     }
     c.b.innerHTML = `${c.label}<b>${count}</b>`;
@@ -157,7 +206,9 @@ function render(animate) {
   for (const [id, c] of cards) if (!alive.has(id)) { Covers.watch.unobserve(c.el); cards.delete(id); }
   const empty = !shown.length;
   $("empty").hidden = !empty;
-  $("empty").textContent = q ? "No games match your search." : (filters.install || filters.store)
+  $("empty").textContent = q ? "No games match your search." : filters.status && !filters.dup && !filters.install && !filters.store
+    ? "No games with this tag yet. Open a game's ••• menu to tag it." : filters.dup && !filters.install && !filters.store
+    ? "You don't own any game on two stores." : anyFilter()
     ? "No games here." : "No games yet. Click “Scan for games” or “Add game…”.";
 
   renderHero(games, q);
@@ -168,18 +219,45 @@ function render(animate) {
 
 // ---------------------------------------------------------------- themes
 const Theme = {
-  NAMES: ["neon", "minimal", "pink", "ocean", "toxic", "blood", "gold", "ice", "vapor"],
+  NAMES: ["neon", "minimal", "pink", "ocean", "toxic", "blood", "gold", "ice", "vapor", "custom"],
+  custom: { a: "#a855f7", c: "#22d3ee" },  // your own colors (the Custom theme): main and second
+  VARS: ["--a", "--c", "--p", "--p2", "--edge", "--edge2"],
   load() {
     let saved = {};
     try { saved = JSON.parse(Prefs.getItem("ml-theme") || "{}"); } catch (e) {}
+    if (/^#[0-9a-f]{6}$/i.test(saved.a || "")) this.custom.a = saved.a;
+    if (/^#[0-9a-f]{6}$/i.test(saved.c || "")) this.custom.c = saved.c;
     this.apply(saved.name);
   },
   apply(name) {
     if (!this.NAMES.includes(name)) name = "neon";
-    document.documentElement.dataset.theme = name;
+    const root = document.documentElement;
+    root.dataset.theme = name;
     this.name = name;
-    try { Scene.recolor(); } catch (e) {}  // (Scene doesn't exist yet while the page first loads)
-    Prefs.setItem("ml-theme", JSON.stringify({ name }));
+    for (const v of this.VARS) root.style.removeProperty(v);
+    if (name === "custom") for (const [v, val] of Object.entries(this.derive(this.custom.a, this.custom.c))) root.style.setProperty(v, val);
+    Prefs.setItem("ml-theme", JSON.stringify({ name, a: this.custom.a, c: this.custom.c }));
+  },
+  // the whole palette from two colors: a glow shifted a little around the color wheel, a light tint, dark borders
+  derive(a, c) {
+    const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+    const A = rgb(a), C = rgb(c), BG = [7, 7, 12];
+    const mix = (x, y, t) => x.map((v, i) => Math.round(v + (y[i] - v) * t));
+    const shift = (col, deg) => {  // rotate the hue, keep saturation and lightness
+      let [r, g, b] = col.map((v) => v / 255);
+      const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2, d = max - min;
+      let h = 0, s = 0;
+      if (d) {
+        s = d / (1 - Math.abs(2 * l - 1));
+        h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+      }
+      h = (h * 60 + deg + 360) % 360;
+      const k = (n) => (n + h / 30) % 12, q = s * Math.min(l, 1 - l);
+      return [0, 8, 4].map((n) => Math.round(255 * (l - q * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1)))));
+    };
+    const css = (x) => x.join(", "), hex = (x) => "#" + x.map((v) => v.toString(16).padStart(2, "0")).join("");
+    return { "--a": css(A), "--c": css(C), "--p": css(mix(shift(A, 28), [255, 255, 255], 0.12)), "--p2": css(mix(A, [255, 255, 255], 0.45)),
+             "--edge": hex(mix(BG, A, 0.24)), "--edge2": hex(mix(BG, A, 0.3)) };
   },
   css(v) { return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); },
   rgb(v) { return `rgb(${this.css(v)})`; },
@@ -190,44 +268,76 @@ const Theme = {
 };
 Theme.load();
 
-// ---------------------------------------------------------------- background scenes
-// Lite mode: no intro and no animated background (less memory and CPU)
+// ---------------------------------------------------------------- the background: a looping video or a picture
+// Lite mode: no intro and no background (less memory and CPU)
 const Lite = { on: () => Prefs.getItem("ml-lite") === "on" };
 
 const Scene = {
-  NAMES: ["synthwave", "garden", "space", "beach", "city", "snow", "none"],
+  // the launcher's own rendered videos (web/videos): 10-second seamless loops
+  VIDEOS: [["synthwave", "Synthwave sunset"], ["city", "Rainy neon city"], ["space", "Space flight"], ["room", "Cozy gaming room"]],
+  DEFAULT: "file:@synthwave.webm",
   init() {
-    this.original = $("world").innerHTML;  // the synthwave scene, as written in the page
-    this.apply(Lite.on() ? "none" : Prefs.getItem("ml-scene") || "synthwave", false);
+    this.dim(Prefs.getItem("ml-bgdim") ?? 55);
+    this.apply(Lite.on() ? "none" : Prefs.getItem("ml-scene") || this.DEFAULT, false);
   },
+  isFile(name = this.name) { return !!name && name.startsWith("file:"); },  // a video or picture ("file:@x" = built in)
   apply(name, save = true) {
-    if (!this.NAMES.includes(name)) name = "synthwave";
+    if (name !== "none" && !this.isFile(name)) name = this.DEFAULT;  // (the old painted scenes are gone)
     this.name = name;
     if (save) Prefs.setItem("ml-scene", name);
     const w = $("world");
-    this.renderer?.stop();
-    this.renderer = null;
+    this.freeMedia();
     w.hidden = name === "none";
-    w.classList.remove("gl");
     if (name === "none") return void (w.innerHTML = "");
-    if (typeof SceneGL !== "undefined") {  // painted on the graphics card
-      w.innerHTML = '<canvas class="world-gl"></canvas>';
-      w.classList.add("gl");
-      this.renderer = SceneGL.create(w.firstChild, name, { scale: 0.42, maxPixels: 700000,
-        fps: () => (performance.now() - Idle.lastInput < 30000 ? 24 : 12),  // half speed after 30 s without input
-        skip: () => Calm.on || Idle.on || !!$("intro"),
-        onLost: () => setTimeout(() => { if (!Calm.on && this.name === name) this.apply(name); }, 2000) });
-      if (this.renderer) return;
-      w.classList.remove("gl");
-    }
-    w.innerHTML = name === "synthwave" ? this.original : `<div class="sc ${name}">${this[name]()}</div>`;  // simple fallback
+    this.showFile(w, name.slice(5));
   },
-  recolor() { this.renderer?.recolor(); },
+  // ---- the background: a looping, muted video (played by the graphics card's video decoder) or a picture
+  src: (file) => `/bg/${encodeURIComponent(file)}?t=${T}`,
+  isPicture: (file) => /\.(gif|jpe?g|png|webp)$/i.test(file),
+  mediaEl(file, cls) {
+    if (this.isPicture(file)) return Object.assign(document.createElement("img"), { className: cls, src: this.src(file), alt: "", decoding: "async", draggable: false });
+    const v = Object.assign(document.createElement("video"), { className: cls, muted: true, loop: true, playsInline: true, preload: "auto" });
+    v.defaultMuted = true;
+    v.disablePictureInPicture = true;
+    v.src = this.src(file);
+    return v;
+  },
+  showFile(w, file) {
+    const m = this.mediaEl(file, "world-media");
+    m.onerror = () => {
+      if (this.name !== "file:" + file) return;
+      toast(`That background couldn't be shown, so the launcher went back to ${this.name === this.DEFAULT ? "no background" : "Synthwave sunset"}${/linux/i.test(navigator.userAgent) && !Scene.isPicture(file) ? ". On Linux, use a WebM video (or install ffmpeg and add the video again)." : ""}`, 6000);
+      this.apply(this.name === this.DEFAULT ? "none" : this.DEFAULT);
+      Look.mark();
+    };
+    w.classList.add("media");
+    w.replaceChildren(m, Object.assign(document.createElement("div"), { className: "world-shade" }));
+    this.media = m.tagName === "VIDEO" ? m : null;
+    this.play();
+  },
+  play() {  // a video plays only while you're looking at the launcher (not in a game, not after 2 idle minutes)
+    if (!this.media) return;
+    let rest = false;
+    try { rest = Idle.on || Calm.on; } catch (e) {}  // (they don't exist yet while the page first loads)
+    if (rest) this.media.pause();
+    else if (this.media.paused) this.media.play().catch(() => {});
+  },
+  freeMedia() {  // lets go of the video decoder and its memory
+    if (!this.media) return;
+    this.media.pause();
+    this.media.removeAttribute("src");
+    this.media.load();
+    this.media = null;
+  },
+  dim(v) {  // how much darker your own background is drawn, so the library stays readable (0-85 %)
+    v = Math.max(0, Math.min(85, +v || 0));
+    document.documentElement.style.setProperty("--bg-dim", v / 100);
+    return v;
+  },
   // while a game runs: give the graphics card's memory back to the game (the scene is rebuilt after)
   suspend() {
-    if (!this.renderer) return;
-    this.renderer.stop();
-    this.renderer = null;
+    if (!this.isFile()) return;
+    this.freeMedia();
     this.suspended = true;
     $("world").innerHTML = "";
   },
@@ -235,52 +345,6 @@ const Scene = {
     if (!this.suspended) return;
     this.suspended = false;
     this.apply(this.name);
-  },
-  rnd(seed) { return () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646; },
-  many(n, seed, f) { const r = this.rnd(seed); return Array.from({ length: n }, (_, i) => f(r, i)).join(""); },
-  band(r) { const a = (r() * 60) | 0; return `--m1:${a}%;--m2:${a + 15 + ((r() * 35) | 0)}%`; },
-  colors: ["rgb(var(--a))", "rgb(var(--p))", "rgb(var(--p2))", "rgb(var(--c))", "#fde68a"],
-  garden() {
-    const flowers = this.many(46, 7, (r) => `<i class="flower" style="--x:${(r() * 100).toFixed(1)}%;--b:${(2 + r() * 16).toFixed(1)}%;--h:${(14 + r() * 26) | 0}px;--s:${(7 + r() * 7) | 0}px;--c:${this.colors[(r() * 5) | 0]};--t:${(2.5 + r() * 2.5).toFixed(1)}s;--d:-${(r() * 4).toFixed(1)}s"></i>`);
-    const flies = this.many(16, 3, (r) => `<b class="firefly" style="--x:${(r() * 100).toFixed(1)}%;--y:${(25 + r() * 60).toFixed(1)}%;--t:${(5 + r() * 6).toFixed(1)}s;--d:-${(r() * 6).toFixed(1)}s"></b>`);
-    return `<div class="sc-glow"></div><div class="sc-moon"></div>
-      <svg viewBox="0 0 1600 300" preserveAspectRatio="none" style="height:78%"><path class="hill" d="M0 300 L0 150 Q220 70 460 130 T900 110 T1320 90 T1600 130 L1600 300Z"/></svg>
-      <svg viewBox="0 0 1600 300" preserveAspectRatio="none" style="height:58%"><path class="hill mid" d="M0 300 L0 170 Q300 100 620 160 T1180 150 T1600 120 L1600 300Z"/>
-        <g class="tree"><rect x="1255" y="70" width="14" height="80"/><circle cx="1262" cy="60" r="42"/><circle cx="1230" cy="82" r="30"/><circle cx="1296" cy="80" r="32"/></g></svg>
-      <svg viewBox="0 0 1600 300" preserveAspectRatio="none" style="height:30%"><path class="hill front" d="M0 300 L0 120 Q400 60 800 110 T1600 90 L1600 300Z"/></svg>
-      ${flowers}${flies}<div class="sc-fade"></div>`;
-  },
-  space() {
-    const stars = this.many(80, 11, (r) => `<i class="star" style="--x:${(r() * 100).toFixed(1)}%;--y:${(r() * 100).toFixed(1)}%;--s:${(1 + r() * 2.2).toFixed(1)}px;--t:${(2 + r() * 4).toFixed(1)}s;--d:-${(r() * 5).toFixed(1)}s"></i>`);
-    return `<div class="nebula"></div>${stars}<div class="moonlet"></div><div class="planet"></div><div class="pring"></div>
-      <div class="shooting"></div><div class="shooting" style="left:40%;top:30%;--d:6s"></div><div class="sc-fade"></div>`;
-  },
-  beach() {
-    const wave = (h, b, t, fill, d) => `<div class="wave" style="--h:${h};--b:${b};--t:${t}"><svg viewBox="0 0 1600 100" preserveAspectRatio="none"><path fill="${fill}" d="${d}"/></svg></div>`;
-    const path = (y, a) => `M0 100 L0 ${y} Q100 ${y - a} 200 ${y} T400 ${y} T600 ${y} T800 ${y} T1000 ${y} T1200 ${y} T1400 ${y} T1600 ${y} L1600 100Z`;
-    return `<div class="sky"></div><div class="sc-moon"></div><div class="glint"></div>
-      ${wave("44%", "6%", "26s", "rgba(var(--c), .16)", path(40, 14))}
-      ${wave("34%", "5%", "18s", "color-mix(in srgb, rgb(var(--c)) 18%, #04101c)", path(45, 18))}
-      ${wave("22%", "4%", "12s", "color-mix(in srgb, rgb(var(--a)) 14%, #030a14)", path(50, 22))}
-      <div class="sand"></div><div class="sc-fade"></div>`;
-  },
-  city() {
-    const lit = ["rgba(var(--c), .9)", "rgba(var(--p2), .9)", "rgba(253, 230, 138, .85)"];
-    const far = this.many(24, 5, (r, i) => `<div class="bld far" style="--x:${(i * 4.3 - 2).toFixed(1)}%;--w:${(3 + r() * 3).toFixed(1)}%;--h:${(40 + r() * 40) | 0}%;--lit:${lit[(r() * 3) | 0]};${this.band(r)}"></div>`);
-    const near = this.many(14, 9, (r, i) => `<div class="bld" style="--x:${(i * 7.5 - 3 + r() * 2).toFixed(1)}%;--w:${(5 + r() * 4).toFixed(1)}%;--h:${(22 + r() * 38) | 0}%;--lit:${lit[(r() * 3) | 0]};${this.band(r)}"></div>`);
-    const rain = this.many(70, 13, (r) => `<i class="drop" style="--x:${(r() * 104).toFixed(1)}%;--t:${(0.7 + r() * 0.5).toFixed(2)}s;--d:-${(r() * 2).toFixed(2)}s"></i>`);
-    return `<div class="haze"></div>${far}${near}<div class="wet"></div>${rain}<div class="sc-fade"></div>`;
-  },
-  snow() {
-    const flakes = this.many(60, 17, (r) => `<i class="flake" style="--x:${(r() * 100).toFixed(1)}%;--s:${(2 + r() * 3).toFixed(1)}px;--dx:${((r() - 0.5) * 80) | 0}px;--t:${(8 + r() * 10).toFixed(1)}s;--d:-${(r() * 18).toFixed(1)}s"></i>`);
-    const pines = this.many(40, 19, (r, i) => { const x = i * 41 + r() * 20, h = 40 + r() * 50; return `<path d="M${x} 200 L${x + 16} ${200 - h} L${x + 32} 200Z"/>`; });
-    return `<div class="sc-glow"></div>
-      <svg viewBox="0 0 1600 300" preserveAspectRatio="none" style="height:85%"><path class="peak" d="M0 300 L0 200 L180 90 L330 170 L520 40 L700 160 L860 70 L1040 180 L1220 60 L1400 170 L1600 100 L1600 300Z"/>
-        <path class="cap" d="M480 70 L520 40 L560 75 L540 68 L522 80 L500 66Z M1180 90 L1220 60 L1262 95 L1240 88 L1222 100 L1200 86Z M830 92 L860 70 L892 98 L872 92 L858 102Z"/></svg>
-      <svg viewBox="0 0 1600 300" preserveAspectRatio="none" style="height:55%"><path class="peak near" d="M0 300 L0 210 L260 110 L470 220 L760 90 L1010 230 L1300 120 L1600 220 L1600 300Z"/>
-        <path class="cap" d="M220 126 L260 110 L300 132 L280 128 L262 140 L240 128Z M720 108 L760 90 L802 112 L782 108 L762 120 L740 110Z M1262 136 L1300 120 L1338 140 L1318 136 L1300 148 L1282 138Z"/></svg>
-      <svg viewBox="0 0 1600 200" preserveAspectRatio="none" style="height:22%"><g class="pines">${pines}</g></svg>
-      ${flakes}<div class="sc-fade"></div>`;
   },
 };
 Scene.init();
@@ -306,6 +370,7 @@ function syncLoops() {  // looping animations: paused while idle or while a game
     if (a.effect?.getTiming?.().iterations !== Infinity) continue;
     if (rest) a.pause(); else if (a.playState === "paused") a.play();
   }
+  Scene.play();
 }
 for (const ev of ["pointermove", "pointerdown", "keydown", "wheel"]) addEventListener(ev, () => {
   Idle.lastInput = performance.now();
@@ -361,16 +426,58 @@ const Look = {
     $("lookBtn").onclick = () => this.open();
     $("lookClose").onclick = () => { $("look").hidden = true; };
     $("updateBtn").onclick = () => { api("check_update_now"); toast("Checking for updates…", 2000); };
-    for (const b of document.querySelectorAll(".theme")) b.onclick = () => { Theme.apply(b.dataset.theme); this.mark(); };
-    for (const b of document.querySelectorAll(".scene")) b.onclick = () => {
-      if (Lite.on()) { Prefs.setItem("ml-lite", "off"); $("liteMode").checked = false; }  // (picking a scene ends Lite mode)
-      Scene.apply(b.dataset.scene); this.mark();
+    for (const b of document.querySelectorAll(".theme")) b.onclick = (e) => {
+      if (e.target.closest("label")) return;  // (the color pickers)
+      Theme.apply(b.dataset.theme); this.mark();
     };
+    for (const [id, key] of [["customA", "a"], ["customC", "c"]]) {
+      $(id).value = Theme.custom[key];
+      $(id).oninput = () => {  // live, while you drag in the color picker
+        Theme.custom[key] = $(id).value;
+        Theme.apply("custom");
+        this.mark();
+      };
+    }
     $("liteMode").onchange = () => {
       Prefs.setItem("ml-lite", $("liteMode").checked ? "on" : "off");
-      Scene.apply(Lite.on() ? "none" : Prefs.getItem("ml-scene") || "synthwave", false);
+      Scene.apply(Lite.on() ? "none" : Prefs.getItem("ml-scene") || Scene.DEFAULT, false);
       this.mark();
     };
+    const tiles = Scene.VIDEOS.map(([file, name]) => {
+      const el = Object.assign(document.createElement("button"), { className: "scene mine builtin", title: name });
+      el.dataset.scene = `file:@${file}.webm`;
+      el.innerHTML = `<img class="thumb" src="videos/${file}.jpg" alt="" draggable="false"><b></b>`;
+      el.querySelector("b").textContent = name;
+      return el;
+    });
+    const none = Object.assign(document.createElement("button"), { className: "scene mine none", title: "No background" });
+    none.dataset.scene = "none";
+    none.innerHTML = '<span class="thumb"></span><b>None</b>';
+    $("videoScenes").replaceChildren(...tiles, none);
+    $("videoScenes").onclick = (e) => {
+      const b = e.target.closest(".scene");
+      if (!b) return;
+      if (Lite.on()) { Prefs.setItem("ml-lite", "off"); $("liteMode").checked = false; }  // (picking a background ends Lite mode)
+      Scene.apply(b.dataset.scene);
+      this.mark();
+    };
+    $("myScenes").onclick = (e) => {
+      const b = e.target.closest(".scene");
+      if (!b) return;
+      if (b.id === "bgAdd") return api("bg_add");
+      const file = b.dataset.scene.slice(5);
+      if (e.target.closest(".rm")) {
+        return api("bg_remove", file).then((list) => {
+          if (Scene.name === b.dataset.scene) Scene.apply(Scene.DEFAULT);
+          this.showMine(list);
+          this.mark();
+        });
+      }
+      if (Lite.on()) { Prefs.setItem("ml-lite", "off"); $("liteMode").checked = false; }
+      Scene.apply(b.dataset.scene);
+      this.mark();
+    };
+    $("bgDim").oninput = () => Prefs.setItem("ml-bgdim", String(Scene.dim($("bgDim").value)));
     $("trayMode").onchange = () => Prefs.setItem("ml-tray", $("trayMode").checked ? "on" : "off");
     $("quitBtn").onclick = () => api("quit_app");
     $("fpsMode").onchange = () => {
@@ -386,11 +493,39 @@ const Look = {
     $("versionText").textContent = state.version === "dev" ? "Version: dev (running from the source files)" : `Version ${state.version}`;
     $("updateBtn").hidden = !state.canUpdate;
     $("updateBtn").disabled = !!state.updating;
+    $("bgDim").value = Prefs.getItem("ml-bgdim") ?? 55;
+    api("bg_list").then((list) => this.showMine(list)).catch(() => {});
     this.mark();
     $("look").hidden = false;
   },
+  showMine(list) {  // your own videos and pictures, with small previews
+    const tiles = (list || []).map((b) => {
+      const el = Object.assign(document.createElement("button"), { className: "scene mine", title: b.name });
+      el.dataset.scene = "file:" + b.file;
+      const thumb = Scene.mediaEl(b.file, "thumb");
+      if (thumb.tagName === "VIDEO") { thumb.preload = "metadata"; thumb.src += "#t=1"; }
+      el.append(thumb);
+      el.insertAdjacentHTML("beforeend", `<b></b><i class="rm" title="Remove">✕</i>`);
+      el.querySelector("b").textContent = (b.kind === "video" ? "🎬 " : "🖼 ") + b.name;
+      return el;
+    });
+    const add = Object.assign(document.createElement("button"), { className: "scene add", id: "bgAdd" });
+    add.innerHTML = "<span>＋</span><b>Add a video or picture</b>";
+    $("myScenes").replaceChildren(...tiles, add);
+    this.mark();
+  },
+  got(list, pick) {  // a background you just added
+    this.showMine(list);
+    if (pick) {
+      if (Lite.on()) { Prefs.setItem("ml-lite", "off"); $("liteMode").checked = false; }
+      Scene.apply("file:" + pick);
+      this.mark();
+      toast("🎬 Background set", 2500);
+    }
+  },
   mark() {
     for (const b of document.querySelectorAll(".theme")) b.classList.toggle("on", b.dataset.theme === Theme.name);
+    $("customSwatch").style.background = `linear-gradient(120deg, ${Theme.custom.a}, ${Theme.custom.c})`;
     for (const b of document.querySelectorAll(".scene")) b.classList.toggle("on", b.dataset.scene === Scene.name);
   },
 };
@@ -528,6 +663,7 @@ const Player = {
       if (src) $("muCover").src = src; else $("muCover").removeAttribute("src");
     }
     $("muTitle").textContent = t ? (t.isAd ? "Advertisement" : t.title) : (s.running ? "Nothing playing" : "Spotify isn't open");
+    $("muBadge").textContent += s.source === "api" && (s.player || {}).state === "ready" && (s.player || {}).enabled ? " · BUILT-IN PLAYER" : "";
     $("muArtist").textContent = t ? (t.isAd ? "Spotify Free plays ads; they can't be skipped" : [t.artist, t.album].filter(Boolean).join(" — ")) : "";
     for (const b of document.querySelectorAll("#music .mu-ctl .mu-b")) b.disabled = !t;
     $("muShuffle").hidden = $("muRepeat").hidden = !linked;
@@ -549,14 +685,19 @@ const Player = {
     const st = s.setup || {};
     const box = $("muMsg");
     const parts = [];
-    if (!s.running) {
-      parts.push(el("div", "", "Start Spotify and sign in; the player follows it automatically."), this.button("Open Spotify", () => api("spotify_open"), true));
+    const pl = s.player || {};
+    if (pl.enabled && (pl.state === "signin" || pl.state === "starting")) {
+      parts.push(el("div", "", pl.state === "signin" ? "Allow the built-in player on Spotify's page in your browser (only this once)." : "Starting the built-in player…"));
+    } else if (!s.running) {
+      parts.push(el("div", "", "Spotify isn't open. The launcher can start it minimized in the background, so its window stays out of the way."),
+                 this.button("Start Spotify in the background", () => api("spotify_open"), true));
     } else if (!s.full && !st.mediaOk) {
       if (st.os === "linux") parts.push(el("div", "", "To see what's playing, install playerctl (for example: sudo apt install playerctl)."));
       else if (st.canInstallMedia) parts.push(el("div", "", "Windows media support isn't installed for this Python yet."), this.button("Install it", () => api("spotify_setup", "media"), true));
       else parts.push(el("div", "", "Windows' media controls aren't available: " + (st.mediaError || "")));
     } else if (!s.track) {
-      parts.push(el("div", "", "Spotify is open. Play something there, or sign in if you haven't yet."));
+      parts.push(el("div", "", pl.enabled && pl.state === "ready" ? "The built-in player is ready: pick something from your library or search."
+                                                                 : "Spotify is open. Play something there, or sign in if you haven't yet."));
     } else if (s.source === "system") {
       parts.push(el("div", "dim", `Basic mode uses ${st.os === "linux" ? "the system's" : "Windows'"} media controls: works with Free and Premium.`));
     }
@@ -642,6 +783,35 @@ const Player = {
     if (a.error) say(a.error, "mu-err");
     return card;
   },
+  playerCard(s) {  // the built-in player: Spotify without the Spotify app (builtin_player.py)
+    const p = s.player || {};
+    if (!p.available || s.linked) return null;
+    const card = el("div", "mu-setup mu-player" + (p.enabled && p.state === "ready" ? " on" : ""));
+    card.append(el("div", "mu-setup-title", "🎧 Built-in player: no Spotify app needed"));
+    const say = (t, cls = "") => card.append(el("p", cls, t));
+    const btns = el("div", "mu-setup-btns");
+    if (!p.enabled) {
+      if (p.error) say(p.error, "mu-err");
+      say(`Plays music right here, without the Spotify app (much less memory). In Spotify it shows up as a speaker called “${p.name}”. Needs Spotify Premium.`);
+      btns.append(this.button(p.signedIn ? "Turn on" : "Turn on (sign in once)", () => api("spotify_player", "on"), true));
+      if (p.signedIn) btns.append(this.button("Forget its sign-in", () => api("spotify_player", "sign_out")));
+    } else if (p.state === "signin") {
+      say("Spotify's page is open in your browser: click Agree there. This is needed only the first time.");
+      btns.append(this.button("Open the page again", () => api("spotify_player", "signin"), true), this.button("Cancel", () => api("spotify_player", "off")));
+    } else if (p.state === "starting") {
+      say("Starting…");
+    } else if (p.state === "ready") {
+      say("● On: music plays here, without the Spotify app. Pick something below; you can also choose it from your phone's Spotify (Devices).", "mu-ok");
+      btns.append(this.button("Turn off", () => api("spotify_player", "off")), this.button("Sign out of it", () => api("spotify_player", "sign_out")));
+    } else {
+      if (p.error) say(p.error, "mu-err");
+      const again = p.error && /sign/i.test(p.error);
+      btns.append(this.button(again ? "Sign in again" : "Try again", () => api("spotify_player", again ? "again" : "on"), true),
+                  this.button("Turn off", () => api("spotify_player", "off")));
+    }
+    card.append(btns);
+    return card;
+  },
   setupCard(s) {
     const st = s.setup || {};
     const wrap = el("div");
@@ -717,6 +887,8 @@ const Player = {
         if (!out.length) out.push(el("div", "mu-empty", "Nothing found."));
       }
     }
+    const pc = this.playerCard(s);
+    if (pc) out.unshift(pc);
     const foot = el("div", "mu-foot");
     if (s.linked) foot.append(el("span", "", "Connected through Spicetify"), this.button("Disconnect", () => api("spotify_setup", "disconnect")));
     else foot.append(el("span", "", `Connected to your Spotify account${s.account && s.account.name ? " (" + s.account.name + ")" : ""}`),
@@ -867,7 +1039,7 @@ const DATE = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric"
 let freeKey = "";
 function renderFree(q) {
   const box = $("free"), list = state.free || [];
-  box.hidden = !list.length || !!q || !!filters.install || !!filters.store;
+  box.hidden = !list.length || !!q || anyFilter();
   if (box.hidden) return;
   const now = Date.now() / 1000;
   const key = JSON.stringify(list.map((f) => [f.title, f.owned, f.start, f.now]));
@@ -911,7 +1083,7 @@ function renderHero(games, q) {
   const hero = $("hero");
   const candidates = games.filter((g) => g.running || (g.installed && g.lastPlayed));
   const g = candidates.sort((a, b) => (b.running - a.running) || (b.lastPlayed - a.lastPlayed))[0];
-  if (!g || q || filters.install || filters.store) { hero.hidden = true; return; }
+  if (!g || q || anyFilter() || Sort.mode !== "smart") { hero.hidden = true; return; }
   hero.hidden = false;
   hero.dataset.id = g.id;
   const url = `${g.cover}&t=${T}`;
@@ -959,12 +1131,12 @@ function card(id) {
   el.className = "card";
   el.dataset.id = id;
   el.innerHTML = `<div class="wrap"><img class="cover" loading="lazy" decoding="async" draggable="false" alt="">
-    <div class="shine"></div><div class="over"><i></i></div><div class="tag"></div><div class="ctrls"></div></div>
+    <div class="shine"></div><div class="over"><i></i></div><div class="tag"></div><div class="stag" hidden></div><div class="ctrls"></div></div>
     <div class="bar" hidden><i></i></div>
     <div class="row"><div class="name"></div><button class="dots" title="More options">•••</button></div>
     <div class="meta"></div><div class="action"></div>`;
   const q = (s) => el.querySelector(s);
-  c = { el, wrap: q(".wrap"), img: q(".cover"), over: q(".over"), icon: q(".over i"), tag: q(".tag"), ctrls: q(".ctrls"),
+  c = { el, wrap: q(".wrap"), img: q(".cover"), over: q(".over"), icon: q(".over i"), tag: q(".tag"), stag: q(".stag"), ctrls: q(".ctrls"),
         bar: q(".bar"), barFill: q(".bar i"), name: q(".name"), meta: q(".meta"), action: q(".action"), d: {} };
   cards.set(id, c);
   Covers.watch.observe(el);
@@ -975,7 +1147,8 @@ function updateCard(c, g) {
   const d = c.d;
   if (d.cover !== g.cover) { c.src = `${g.cover}&t=${T}`; Covers.show(c); }
   if (d.name !== g.name) { c.name.textContent = g.name; c.name.title = g.name; }
-  if (d.meta !== g.meta || d.metaColor !== g.metaColor) { c.meta.textContent = g.meta; c.meta.className = `meta c-${g.metaColor}`; }
+  const meta = metaText(g);
+  if (d.metaShown !== meta || d.metaColor !== g.metaColor) { c.meta.textContent = meta; c.meta.className = `meta c-${g.metaColor}`; }
   if (d.action !== g.action || d.actionColor !== g.actionColor || d.clickable !== g.clickable) {
     c.action.textContent = g.action;
     c.action.className = `action c-${g.actionColor}${g.clickable ? " click" : ""}`;
@@ -984,6 +1157,11 @@ function updateCard(c, g) {
   const stores = (g.sources || [g.source]).map((s) => (STORE[s] || s).replace(" Games", "").toUpperCase()).join(" + ");
   if (c.tag.textContent !== stores) c.tag.textContent = stores;
   c.el.classList.toggle("dim", !!g.dim);
+  if (d.status !== g.status) {
+    c.stag.hidden = !g.status;
+    c.stag.textContent = STATUS[g.status] || "";
+    c.stag.className = `stag s-${g.status}`;
+  }
   if (d.running !== g.running) {
     c.el.classList.toggle("playing", g.running);
     c.wrap.querySelector(".live")?.remove();
@@ -1004,7 +1182,7 @@ function updateCard(c, g) {
     c.ctrls.replaceChildren(...g.controls.map(([text, key]) =>
       Object.assign(document.createElement("button"), { className: "ctrl", textContent: text, onclick: (e) => { e.stopPropagation(); api("control_click", g.id, key); } })));
   }
-  c.d = { ...g, ctrl };
+  c.d = { ...g, ctrl, metaShown: meta };
 }
 
 function setupGrid() {
@@ -1297,18 +1475,27 @@ function toast(text, ms = 2600) {
 async function openMenu(id, x, y) {
   const items = await api("menu", id);
   const m = $("menu");
-  m.replaceChildren(...items.map((it) => {
-    if (it.sep) return document.createElement("hr");
+  const els = [];
+  for (const it of items) {
+    if (it.sep) { els.push(document.createElement("hr")); continue; }
     const b = document.createElement("button");
     b.textContent = it.label;
     if (it.danger) b.className = "danger";
     b.onclick = () => { closeMenu(); api("menu_pick", it.id); };
-    return b;
-  }));
+    if (it.row) {  // small buttons side by side (the game's tags)
+      b.className = `pill t-${it.row}${it.on ? " on" : ""}`;
+      b.title = it.on ? "Click again to remove the tag" : `Tag it: ${it.label}`;
+      if (!els[els.length - 1]?.classList.contains("menu-row")) els.push(Object.assign(document.createElement("div"), { className: "menu-row" }));
+      els[els.length - 1].append(b);
+      continue;
+    }
+    els.push(b);
+  }
+  m.replaceChildren(...els);
   m.hidden = false;
-  const r = m.getBoundingClientRect();
-  m.style.left = `${Math.min(x, innerWidth - r.width - 8)}px`;
-  m.style.top = `${Math.min(y, innerHeight - r.height - 8)}px`;
+  const r = m.getBoundingClientRect();  // (inside the window; taller than it: it scrolls)
+  m.style.left = `${Math.max(8, Math.min(x, innerWidth - r.width - 8))}px`;
+  m.style.top = `${Math.max(8, Math.min(y, innerHeight - r.height - 8))}px`;
 }
 function closeMenu() { $("menu").hidden = true; }
 
@@ -1827,16 +2014,13 @@ const Music = {
 // ---------------------------------------------------------------- startup intro
 function playIntro() {
   const el = $("intro"), cv = $("introFx"), g = cv.getContext("2d");
-  // the background: the same scene as the library's, fading up while the logo flies in
-  let introScene = null;
-  if (Scene.name !== "none" && typeof SceneGL !== "undefined") {
-    const sc = Object.assign(document.createElement("canvas"), { className: "intro-scene" });
-    el.prepend(sc);
-    introScene = SceneGL.create(sc, Scene.name, { scale: 0.6, fps: 60, maxPixels: 1600000, reveal: (t) => Math.min(1, t / 1.5) ** 1.5 });
-    if (!introScene) sc.remove();
+  // the background: the library's video (or picture), fading up while the logo flies in
+  if (Scene.isFile()) {
+    const m = Scene.mediaEl(Scene.name.slice(5), "intro-scene intro-media");
+    el.prepend(m);
+    if (m.tagName === "VIDEO") { m.autoplay = true; m.play().catch(() => {}); }
+    m.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 1500, easing: "ease-out", fill: "forwards" });
   }
-  const glIntro = Scene.name === "none" || !!introScene;  // false: the old drawn synthwave scene
-  if (glIntro) el.classList.add("gl");
   const ratio = Math.min(devicePixelRatio || 1, 1.25);
   const size = () => { cv.width = innerWidth * ratio; cv.height = innerHeight * ratio; };
   size();
@@ -1877,54 +2061,6 @@ function playIntro() {
     else { Music.start(0.05); }
   });
 
-  // scenery drawn once: the city skyline (with lit windows) and palm trees with a pink rim light
-  const scenery = () => {
-    const sky = el.querySelector(".intro-sky"), w = sky.clientWidth, h = sky.clientHeight;
-    const city = $("introCity"), palms = $("introPalms");
-    for (const c of [city, palms]) { c.width = w * ratio; c.height = h * ratio; c.getContext("2d").setTransform(ratio, 0, 0, ratio, 0, 0); }
-    let g2 = city.getContext("2d"), x = -10, seed = 7;
-    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;  // same skyline every time
-    const lights = [];
-    while (x < w + 10) {
-      const bw = 18 + rnd() * 46, mid = Math.abs(x + bw / 2 - w / 2) / (w / 2);
-      const bh = h * (0.03 + rnd() * 0.09 + (mid > 0.25 ? 0.04 : 0));
-      const top = h - bh;
-      g2.fillStyle = Theme.css("--city"); g2.fillRect(x, top, bw, bh);
-      g2.fillStyle = rnd() < 0.5 ? "rgba(168, 85, 247, .8)" : "rgba(34, 211, 238, .7)"; g2.fillRect(x, top, bw, 1.5);
-      for (let wy = top + 6; wy < h - 4; wy += 7) for (let wx = x + 4; wx < x + bw - 4; wx += 6) {
-        if (rnd() < 0.22) { g2.fillStyle = [Theme.css("--sun1"), Theme.rgb("--c"), Theme.rgb("--p2")][(rnd() * 3) | 0]; g2.globalAlpha = 0.5 + rnd() * 0.5; g2.fillRect(wx, wy, 2.5, 3); g2.globalAlpha = 1; }
-      }
-      if (rnd() < 0.18) { g2.fillStyle = Theme.css("--city"); g2.fillRect(x + bw / 2 - 1, top - 14, 2, 14); lights.push([x + bw / 2, top - 15]); }
-      x += bw + rnd() * 4;
-    }
-    introLights = lights;
-    // palm trees: a curved trunk and drooping fronds, two on each side
-    g2 = palms.getContext("2d");
-    const palm = (bx, height, lean) => {
-      const tx = bx + lean, ty = h - height;
-      g2.strokeStyle = "#06020b"; g2.lineCap = "round";
-      g2.lineWidth = 9; g2.beginPath(); g2.moveTo(bx, h + 4); g2.quadraticCurveTo(bx + lean * 0.2, h - height * 0.5, tx, ty); g2.stroke();
-      g2.strokeStyle = Theme.rgba("--p", .55); g2.lineWidth = 1.5; g2.beginPath(); g2.moveTo(bx + 4, h + 4); g2.quadraticCurveTo(bx + 4 + lean * 0.2, h - height * 0.5, tx + 4, ty); g2.stroke();
-      for (let k = 0; k < 8; k++) {
-        const a = -Math.PI / 2 + (k - 3.5) * 0.42, len = height * (0.42 + (k % 2) * 0.08);
-        const ex = tx + Math.cos(a) * len, ey = ty + Math.sin(a) * len * 0.45 + len * 0.42;
-        const cx = tx + Math.cos(a) * len * 0.55, cy = ty + Math.sin(a) * len * 0.7 - len * 0.1;
-        g2.fillStyle = "#06020b"; g2.strokeStyle = Theme.rgba("--p", .5); g2.lineWidth = 1.2;
-        g2.beginPath(); g2.moveTo(tx, ty); g2.quadraticCurveTo(cx, cy - 7, ex, ey); g2.quadraticCurveTo(cx, cy + 7, tx, ty); g2.fill(); g2.stroke();
-      }
-    };
-    const ph = h * 0.62;
-    palm(w * 0.05, ph, 30); palm(w * 0.12, ph * 0.78, -26); palm(w * 0.95, ph * 0.95, -32); palm(w * 0.87, ph * 0.72, 24);
-  };
-  let introLights = [];
-  if (!glIntro) {
-    scenery();
-    addEventListener("resize", scenery);
-  }
-  // twinkling stars in the sky and the odd shooting star (drawn in the canvas loop below)
-  const sky = Array.from({ length: 170 }, () => ({ x: Math.random(), y: Math.random() * 0.62, r: Math.random() * 1.3 + 0.3, p: Math.random() * 6.28, s: 0.6 + Math.random() * 2.2 }));
-  let shooting = null, nextShoot = 2.2;
-
   const center = () => { const r = logo.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
 
   // canvas: hyperspace stars, energy spiralling in, the impact burst, then rising embers
@@ -1951,33 +2087,6 @@ function playIntro() {
     g.clearRect(0, 0, W, H);
     g.lineCap = "round";
     g.globalCompositeOperation = "lighter";
-
-    // twinkling sky, antenna lights, shooting stars (the painted scenes have their own)
-    if (!glIntro) {
-    const skyFade = Math.min(1, t / 1.2) * (warpAt ? Math.max(0, 1 - (performance.now() - warpAt) / 400) : 1);
-    g.fillStyle = "#fff";
-    for (const s of sky) {
-      g.globalAlpha = skyFade * (0.35 + 0.65 * (0.5 + 0.5 * Math.sin(t * s.s + s.p)));
-      g.fillRect(s.x * W, s.y * H, s.r, s.r);
-    }
-    const blink = 0.5 + 0.5 * Math.sin(t * 3);
-    for (const [lx2, ly2] of introLights) {
-      g.globalAlpha = skyFade * blink; g.fillStyle = "#ff3355";
-      g.beginPath(); g.arc(lx2, ly2, 2.2, 0, Math.PI * 2); g.fill();
-    }
-    if (!shooting && t > nextShoot && !warpAt) {
-      shooting = { x: W * (0.15 + Math.random() * 0.7), y: H * (0.04 + Math.random() * 0.2), vx: (Math.random() < 0.5 ? -1 : 1) * (700 + Math.random() * 400), vy: 260 + Math.random() * 160, life: 1 };
-      nextShoot = t + 2.5 + Math.random() * 3.5;
-    }
-    if (shooting) {
-      const s = shooting;
-      s.x += s.vx * dt; s.y += s.vy * dt; s.life -= dt * 1.4;
-      g.globalAlpha = Math.max(0, s.life) * skyFade; g.strokeStyle = "#e0fbff"; g.lineWidth = 2;
-      g.beginPath(); g.moveTo(s.x, s.y); g.lineTo(s.x - s.vx * 0.12, s.y - s.vy * 0.12); g.stroke();
-      if (s.life <= 0) shooting = null;
-    }
-
-    }
 
     // stars
     const v = speed(t);
@@ -2086,6 +2195,7 @@ function setup() {
   if (!new URLSearchParams(location.search).has("reopen")) history.replaceState(null, "", location.search + "&reopen=1");
   Pet.init();
   Fly.init();
+  Sort.init();
   buildChips();
   setupGrid();
   setupShow();
