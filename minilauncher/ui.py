@@ -333,7 +333,11 @@ class Bridge:
                     body = bridge.wait_events(int(query.get("after", ["0"])[0]), int(query.get("v", ["-1"])[0]))
                     return self._send(200, body.encode("utf-8"), "application/json")
                 if url.path.startswith("/cover/"):
-                    data = bridge.cover_source(unquote(url.path[len("/cover/"):]))
+                    try:  # (s = the screen's sharpness: covers at the size it needs)
+                        scale = float(query.get("s", ["2"])[0])
+                    except ValueError:
+                        scale = 2.0
+                    data = bridge.cover_source(unquote(url.path[len("/cover/"):]), scale)
                     if data is None:
                         return self.send_error(404)
                     # the page adds ?v=<n> when a cover changes, so it can be cached

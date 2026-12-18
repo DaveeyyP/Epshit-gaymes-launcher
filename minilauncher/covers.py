@@ -244,8 +244,9 @@ def make_placeholder(name):
     return img
 
 
-def cover_jpeg(g):
-    """The cover as JPEG bytes for the page (2x the card size, so it's sharp on any screen):
+def cover_jpeg(g, scale=2.0):
+    """The cover as JPEG bytes for the page, at `scale` x the card size (the page asks for its screen's
+    sharpness: 1x on a normal screen keeps 4x less picture data in the window's memory than 2x):
     the downloaded or chosen picture, or a placeholder with the game's name."""
     img = None
     path = cover_path(g["id"])
@@ -257,5 +258,6 @@ def cover_jpeg(g):
     if img is None:
         img = make_placeholder(g["name"])
     out = io.BytesIO()
-    ImageOps.fit(img, (CARD_W * 2, COVER_H * 2), Image.LANCZOS).save(out, "JPEG", quality=88)
+    size = (round(CARD_W * scale), round(COVER_H * scale))
+    ImageOps.fit(img, size, Image.LANCZOS).save(out, "JPEG", quality=88 if scale > 1.4 else 90)
     return out.getvalue()

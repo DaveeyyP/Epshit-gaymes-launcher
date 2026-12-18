@@ -3,6 +3,7 @@
 "use strict";
 
 const T = new URLSearchParams(location.search).get("t") || "";
+const COVER_SCALE = Math.min(2, Math.max(1, Math.ceil((window.devicePixelRatio || 1) * 4) / 4));  // covers at the size this screen needs
 const $ = (id) => document.getElementById(id);
 
 // errors in the page go to errors.log (in the launcher's data folder), so problems can be found
@@ -382,24 +383,26 @@ document.addEventListener("visibilitychange", () => Idle.update());
 setInterval(() => { Idle.update(); if (Idle.on || Calm.on) syncLoops(); }, 5000);  // also catches newly started loops
 
 // The window slims down while you're away from it: in a game (a game runs and the launcher isn't in
-// front), or minimized for 20 seconds. Windows: WebView2 drops to its low-memory level (frees caches
+// front), or minimized for 20 seconds: "low". Windows: WebView2 drops to its low-memory level (frees caches
 // and graphics memory). Linux (Qt): a minimized window's page sleeps (its renderer process ends, about
 // 250 MB) and loads again, without the intro, when you bring the window back.
+// Just in the background (another window in front) for a minute: "trim". Windows: the same low-memory
+// level (the window stays as it is); Linux: nothing (Qt can only put the whole page to sleep).
 const Slim = {
   on: false,
-  wanted: false,
+  wanted: null,
   update() {
     const away = document.hidden || !document.hasFocus();
-    const want = away && (Calm.playing || document.hidden);
+    const want = !away ? null : Calm.playing || document.hidden ? "low" : "trim";
     if (want === this.wanted) return;  // (called often: only a change starts or stops the wait)
     this.wanted = want;
     clearTimeout(this.timer);
-    if (!want) return this.on && this.set(false);
-    this.timer = setTimeout(() => this.set(true), Calm.playing ? 0 : 20000);
+    if (!want) return this.on && this.set(null);
+    this.timer = setTimeout(() => this.set(want), Calm.playing ? 0 : want === "low" ? 20000 : 60000);
   },
-  set(on) {
-    this.on = on;
-    api("window_memory", on ? "low" : "normal").catch(() => {});
+  set(level) {
+    this.on = !!level;
+    api("window_memory", level || "normal").catch(() => {});
   },
 };
 
@@ -1148,7 +1151,7 @@ function card(id) {
 
 function updateCard(c, g) {
   const d = c.d;
-  if (d.cover !== g.cover) { c.src = `${g.cover}&t=${T}`; Covers.show(c); }
+  if (d.cover !== g.cover) { c.src = `${g.cover}&t=${T}&s=${COVER_SCALE}`; Covers.show(c); }
   if (d.name !== g.name) { c.name.textContent = g.name; c.name.title = g.name; }
   const meta = metaText(g);
   if (d.metaShown !== meta || d.metaColor !== g.metaColor) { c.meta.textContent = meta; c.meta.className = `meta c-${g.metaColor}`; }

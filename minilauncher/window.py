@@ -181,9 +181,12 @@ def qt_sleep(window, low):
 
 
 def memory_level(window, level):
-    """Windows: WebView2's memory target. "low" while you're in a game: it frees its caches and graphics
-    memory (made for apps in the background); "normal" when you come back."""
+    """Windows: WebView2's memory target. "low" while you're in a game or minimized, "trim" while another
+    window has been in front for a minute: it frees its caches and graphics memory (made for apps in the
+    background); "normal" when you come back. Linux (Qt): "low" puts the page to sleep."""
     if not IS_WIN:
+        if level == "trim":  # (Qt can only put the whole page to sleep: not while it's on screen)
+            return True
         try:
             qt_sleep(window, level == "low")
             return True
@@ -199,7 +202,7 @@ def memory_level(window, level):
             if core is None:
                 return
             from Microsoft.Web.WebView2.Core import CoreWebView2MemoryUsageTargetLevel as Level
-            core.MemoryUsageTargetLevel = Level.Low if level == "low" else Level.Normal
+            core.MemoryUsageTargetLevel = Level.Low if level in ("low", "trim") else Level.Normal
         view.Invoke(Action(apply))  # (only from the window's own thread)
         return True
     except Exception:

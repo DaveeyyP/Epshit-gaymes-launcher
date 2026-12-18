@@ -633,7 +633,7 @@ class App:
 
         threading.Thread(target=work, daemon=True).start()
 
-    def cover_bytes(self, gid):
+    def cover_bytes(self, gid, scale=2.0):
         """The cover the page asks for (runs on the web server's thread). Starts downloading it
         if it's missing; until then it's a placeholder with the game's name."""
         if gid.startswith("spotify-local"):  # the song's cover from Windows' media controls
@@ -644,11 +644,12 @@ class App:
         exists = os.path.exists(cover_path(gid))
         if not exists and gid not in self.cover_failed:
             self.loop.call_soon(self.covers.request, g)
-        key = (gid, self.cover_ver.get(gid, 0), exists, g["name"])
+        scale = min(2.0, max(1.0, round(scale * 4) / 4))  # (1, 1.25, 1.5, 1.75 or 2x the card's size)
+        key = (gid, self.cover_ver.get(gid, 0), exists, g["name"], scale)
         if key not in self.cover_cache:
             if len(self.cover_cache) > 250:  # (cover pictures kept ready in memory)
                 self.cover_cache.clear()
-            self.cover_cache[key] = cover_jpeg(g)
+            self.cover_cache[key] = cover_jpeg(g, scale)
         return self.cover_cache[key]
 
     def borrow_cover(self, g):
